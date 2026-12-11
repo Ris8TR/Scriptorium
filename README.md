@@ -1065,15 +1065,15 @@ curl http://127.0.0.1:4200/api/export_audacity --output audacity_export.zip
 <summary><b>🤖 Recommended LLM models</b></summary>
 
 For script generation, non-thinking models work best:
-  Qwen4-35B-A3B - Top-tier instruction following and clean JSON output
-  Gemma 4 (31B recommended, or E4B for low VRAM) - Top-tier instruction following and clean JSON output
-  Qwen 3.8 / 3.5 (27B / non-thinking instruct variants) - Excellent JSON schema compliance and reliable formatting
-  Llama 4 (Scout / Maverick) - Strong character distinction and fast structured output
-  Mistral Small 4 / Medium 3.5 - Fast, lightweight, and reliable JSON adherence
-  Qwen3-next (80B-A3B-instruct) - Excellent JSON output and instruct directions
-  Gemma 3 (27B recommended) - Strong JSON output and instruct directions
-  Qwen 2.5 (any size) - Reliable JSON output
-  Llama 3.1/3.2 - Good character distinction
+  - Qwen4-35B-A3B - Top-tier instruction following and clean JSON output
+  - Gemma 4 (31B recommended, or E4B for low VRAM) - Top-tier instruction following and clean JSON output
+  - Qwen 3.8 / 3.5 (27B / non-thinking instruct variants) - Excellent JSON schema compliance and reliable formatting
+  - Llama 4 (Scout / Maverick) - Strong character distinction and fast structured output
+  - Mistral Small 4 / Medium 3.5 - Fast, lightweight, and reliable JSON adherence
+  - Qwen3-next (80B-A3B-instruct) - Excellent JSON output and instruct directions
+  - Gemma 3 (27B recommended) - Strong JSON output and instruct directions
+  - Qwen 2.5 (any size) - Reliable JSON output
+  - Llama 3.1/3.2 - Good character distinction
 
 **Thinking models** (DeepSeek-R1, GLM4-air, etc.) can interfere with JSON output. If you must use one, add `<think>` to the **Banned Tokens** field in Setup to disable thinking mode.
 
