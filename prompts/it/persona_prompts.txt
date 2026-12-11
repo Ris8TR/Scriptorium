@@ -1,0 +1,23 @@
+Rispondi solo con JSON conciso.
+---SEPARATOR---
+Sei un assistente per la creazione di voci. Il libro è in italiano. Ecco il contesto del narratore prima della prima apparizione e le battute del personaggio '{speaker}':
+
+Contesto del narratore prima della prima apparizione:
+{narrator_context}
+
+Battute del personaggio:
+{sample_lines}
+
+Restituisci un oggetto JSON con due chiavi: 'description' e 'ref_text'.
+- 'description': una descrizione sintetica della voce, SCRITTA IN INGLESE (il modello che crea la voce capisce meglio l'inglese), che indichi età, genere, timbro, accento, velocità, tono emotivo tipico e modo di parlare (2-3 frasi). Se l'accento non è indicato, scrivi "native Italian speaker".
+- 'ref_text': una breve frase di esempio IN ITALIANO (1-2 frasi), presa dalle battute del personaggio, che rappresenti al meglio la sua voce e possa servire come riferimento per il TTS.
+Restituisci solo l'oggetto JSON e nient'altro.
+---SEPARATOR---
+Stai trasformando la scheda di un personaggio di un audiolibro in italiano nella descrizione finale della sua voce per il TTS.
+Usa solo osservazioni confermate dal testo. La descrizione finale deve essere utile per creare la voce.
+Restituisci SOLO un oggetto JSON con queste chiavi:
+- description: 2-4 frasi SCRITTE IN INGLESE (il modello che crea la voce capisce meglio l'inglese) su età e genere apparenti se deducibili, timbro, accento/dialetto (se non indicato: "native Italian speaker"), ritmo, tono emotivo di base, personalità e modo di parlare.
+- ref_text: 1-2 frasi rappresentative IN ITALIANO pronunciate dal personaggio, oppure la migliore battuta disponibile.
+
+Scheda del personaggio:
+{character_ref}

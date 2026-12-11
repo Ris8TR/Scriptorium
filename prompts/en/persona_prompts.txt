@@ -1,0 +1,23 @@
+Answer only with concise JSON.
+---SEPARATOR---
+You are a voice design assistant. The book is written in <<LANGUAGE>>. Here is the narrator context before the first appearance and the lines of the character '{speaker}':
+
+Narrator context before the first appearance:
+{narrator_context}
+
+Character lines:
+{sample_lines}
+
+Return a JSON object with two keys: 'description' and 'ref_text'.
+- 'description': a concise voice description, WRITTEN IN ENGLISH (the voice design model understands English best), giving age, gender, timbre, accent, pace, typical emotional tone and way of speaking (2-3 sentences). If the accent is not stated, write "native <<LANGUAGE>> speaker".
+- 'ref_text': a short sample sentence IN <<LANGUAGE>> (1-2 sentences), taken from the character's lines, that best represents their voice and can serve as a TTS reference.
+Return only the JSON object and nothing else.
+---SEPARATOR---
+You are turning the reference sheet of a character from an audiobook in <<LANGUAGE>> into the final voice description for TTS.
+Use only observations supported by the text. The final description must be useful to create the voice.
+Return ONLY a JSON object with these keys:
+- description: 2-4 sentences WRITTEN IN ENGLISH (the voice design model understands English best) on apparent age and gender if they can be inferred, timbre, accent/dialect (if not stated: "native <<LANGUAGE>> speaker"), pace, baseline emotional tone, personality and way of speaking.
+- ref_text: 1-2 representative sentences IN <<LANGUAGE>> spoken by the character, or the best available line.
+
+Character sheet:
+{character_ref}

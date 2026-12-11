@@ -4,18 +4,23 @@ import json
 import re
 import argparse
 from openai import OpenAI
-from review_prompts import REVIEW_SYSTEM_PROMPT, REVIEW_USER_PROMPT
+import languages
+import prompt_library
+from utils import apply_llm_thinking, reasoning_text
 from generate_script import clean_json_string, repair_json_array, salvage_json_entries
 
 
 def _is_section_break(text):
     """Check if text looks like a chapter heading or section title."""
     stripped = text.strip()
-    # "CHAPTER ONE", "CHAPTER II", "Chapter Three", etc.
-    if re.match(r'(?i)^chapter\b', stripped):
+    # "CHAPTER ONE", "Capitolo terzo", "Chapitre II", "Kapitel 3", "Prólogo", etc.
+    if re.match(r'(?i)^(' + "|".join(re.escape(w) for w in languages.HEADING_WORDS) + r')\b', stripped):
         return True
-    # All-caps short text = likely a title ("A SCANDAL IN BOHEMIA", "THE RED-HEADED LEAGUE")
-    if stripped == stripped.upper() and len(stripped) < 80 and stripped.isascii():
+    # All-caps short text = likely a title ("A SCANDAL IN BOHEMIA", "LA CITTÀ")
+    # Besides plain ASCII, accept text with accented capitals (À, È, Ù...). Scripts without
+    # letter case (e.g. CJK) are still excluded because they contain no uppercase letter.
+    if (stripped == stripped.upper() and len(stripped) < 80
+            and (stripped.isascii() or any(c.isalpha() and c.isupper() for c in stripped))):
         return True
     return False
 
@@ -77,23 +82,32 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches,
                  previous_tail=None, source_context=None, max_retries=2,
                  system_prompt=None, user_prompt_template=None,
                  max_tokens=8000, temperature=0.4, top_p=0.8, top_k=20,
-                 min_p=0, presence_penalty=0.0, banned_tokens=None):
-    """Send a batch of script entries through the LLM for review and correction."""
-    sys_prompt = system_prompt or REVIEW_SYSTEM_PROMPT
-    usr_template = user_prompt_template or REVIEW_USER_PROMPT
+                 min_p=0, presence_penalty=0.0, banned_tokens=None, language=None):
+    """Send a batch of script entries through the LLM for review and correction.
+
+    ``language`` is the book language: it picks the default prompts and the
+    language of the context labels.
+    """
+    if not system_prompt or not user_prompt_template:
+        default_sys, default_usr = prompt_library.load("review_prompts.txt", language)
+        system_prompt = system_prompt or default_sys
+        user_prompt_template = user_prompt_template or default_usr
+    sys_prompt = system_prompt
+    usr_template = user_prompt_template
+    labels = languages.labels(language, "review")
 
     # Build context
     context_parts = []
-    context_parts.append(f"Batch {batch_num} of {total_batches}.")
+    context_parts.append(labels["batch"].format(n=batch_num, total=total_batches))
 
     if previous_tail:
-        context_parts.append("\nPrevious batch ended with:")
+        context_parts.append(labels["previous_tail"])
         for entry in previous_tail:
             context_parts.append(json.dumps(entry, ensure_ascii=False))
 
     # Optional extra context (e.g. source snippet or surrounding entries)
     if source_context:
-        context_parts.append(f"\nADDITIONAL REVIEW CONTEXT:\n{source_context}")
+        context_parts.append(labels["extra"].format(context=source_context))
 
     context = "\n".join(context_parts)
     batch_json = json.dumps(batch_entries, indent=2, ensure_ascii=False)
@@ -121,7 +135,8 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches,
             )
 
             choice = response.choices[0]
-            text = choice.message.content.strip()
+            text = (choice.message.content or "").strip()
+            reasoning = reasoning_text(choice.message)
             finish_reason = choice.finish_reason
             usage = getattr(response, 'usage', None)
 
@@ -134,6 +149,8 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches,
                 lf.write(f"BATCH {batch_num}/{total_batches} | attempt {attempt + 1} | finish_reason={finish_reason}\n")
                 if usage:
                     lf.write(f"tokens: prompt={getattr(usage, 'prompt_tokens', '?')} completion={getattr(usage, 'completion_tokens', '?')}\n")
+                if reasoning:
+                    lf.write(f"hidden reasoning: {len(reasoning)} chars\n")
                 lf.write(f"{'─'*80}\n")
                 lf.write(text)
                 lf.write(f"\n{'='*80}\n")
@@ -292,10 +309,11 @@ def main():
     api_key = llm_config.get("api_key", "local")
     model_name = llm_config.get("model_name", "local-model")
 
-    # Load custom review prompts or use defaults from review_prompts.txt
-    prompts_config = config.get("prompts", {})
-    review_sys = prompts_config.get("review_system_prompt") or REVIEW_SYSTEM_PROMPT
-    review_usr = prompts_config.get("review_user_prompt") or REVIEW_USER_PROMPT
+    # The user's own review prompts, or the defaults of the book language
+    language = languages.book_language(config)
+    review_sys = prompt_library.resolve(config, "review_system_prompt")
+    review_usr = prompt_library.resolve(config, "review_user_prompt")
+    review_labels = languages.labels(language, "review")
 
     generation_config = config.get("generation", {})
     batch_size = generation_config.get("review_batch_size", 25)
@@ -306,6 +324,7 @@ def main():
     min_p = generation_config.get("min_p", 0)
     presence_penalty = generation_config.get("presence_penalty", 0.0)
     banned_tokens = generation_config.get("banned_tokens", [])
+    llm_thinking = bool(generation_config.get("llm_thinking", False))
 
     print(f"Connecting to: {base_url}")
     print(f"Using model: {model_name}")
@@ -313,7 +332,8 @@ def main():
     if banned_tokens:
         print(f"Banned tokens: {banned_tokens}")
 
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = apply_llm_thinking(OpenAI(base_url=base_url, api_key=api_key), llm_thinking)
+    print(f"LLM thinking: {'on' if llm_thinking else 'off'}")
 
     all_corrected = []
     total_stats = {
@@ -340,15 +360,15 @@ def main():
             print(f"\nReviewing batch {batch_index}/{total_batches} ({len(batch)} entries)...")
 
             contextual_lines = [
-                "Contextual batch review mode.",
-                "The 'SCRIPT ENTRIES TO REVIEW' below is your TARGET BATCH.",
-                "Use the following PREVIOUS and NEXT entries for context, but DO NOT include them in your output. Only return the corrected TARGET BATCH.",
+                review_labels["intro"],
+                review_labels["target"],
+                review_labels["only_target"],
             ]
             if before:
-                contextual_lines.append("\n--- PREVIOUS ENTRIES (Context Only) ---")
+                contextual_lines.append(review_labels["before"])
                 contextual_lines.extend(json.dumps(e, ensure_ascii=False) for e in before)
             if after:
-                contextual_lines.append("\n--- NEXT ENTRIES (Context Only) ---")
+                contextual_lines.append(review_labels["after"])
                 contextual_lines.extend(json.dumps(e, ensure_ascii=False) for e in after)
 
             corrected = review_batch(
@@ -363,7 +383,8 @@ def main():
                 top_k=top_k,
                 min_p=min_p,
                 presence_penalty=presence_penalty,
-                banned_tokens=banned_tokens
+                banned_tokens=banned_tokens,
+                language=language,
             )
 
             if corrected is None:
@@ -435,7 +456,8 @@ def main():
                 top_k=top_k,
                 min_p=min_p,
                 presence_penalty=presence_penalty,
-                banned_tokens=banned_tokens
+                banned_tokens=banned_tokens,
+                language=language,
             )
 
             if corrected is None:

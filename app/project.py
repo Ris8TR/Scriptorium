@@ -19,6 +19,13 @@ from tts import (
 )
 from pydub import AudioSegment
 
+# Without an explicit bitrate ffmpeg encodes 24 kHz mono MP3 at only 32 kbps,
+# which makes the voice muffled and smears consonants. 160k (the MP3 maximum at
+# 24 kHz) keeps the single
+# voicelines (re-encoded again by the merge) close to the original WAV.
+VOICELINE_MP3_BITRATE = "160k"  # massimo MP3 a 24 kHz (MPEG-2)
+AUDIOBOOK_MP3_BITRATE = "128k"
+
 MAX_CHUNK_CHARS = 500
 
 def get_speaker(entry):
@@ -364,7 +371,7 @@ class ProjectManager:
                     mp3_filepath = os.path.join(self.voicelines_dir, mp3_filename)
 
                     # This might fail if ffmpeg is missing or lacks MP3 encoder
-                    segment.export(mp3_filepath, format="mp3")
+                    segment.export(mp3_filepath, format="mp3", bitrate=VOICELINE_MP3_BITRATE)
 
                     # Validate: conda ffmpeg often lacks libmp3lame, producing
                     # a tiny (~428 byte) header-only file without raising an error
@@ -420,26 +427,87 @@ class ProjectManager:
             tts_cfg.get("pause_same_speaker_ms", SAME_SPEAKER_PAUSE_MS),
         )
 
-    def _load_chunks_with_audio(self):
-        """Load chunks and pair each with its AudioSegment. Returns list of (chunk, segment)."""
+    def _load_chunks_with_audio(self, progress=None):
+        """Load chunks and pair each with its AudioSegment. Returns list of (chunk, segment).
+
+        Each file is decoded by an ffmpeg process, so they are loaded 8 at a time
+        (order is preserved). progress: optional callable(done, total).
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
         chunks = self.load_chunks()
-        result = []
+        todo = []
         for chunk in chunks:
             path = chunk.get("audio_path")
             if not path:
                 continue
             full_path = os.path.join(self.root_dir, path)
-            if not os.path.exists(full_path):
-                continue
+            if os.path.exists(full_path):
+                todo.append((chunk, path, full_path))
+
+        def load(item):
+            chunk, path, full_path = item
             try:
-                segment = AudioSegment.from_file(full_path)
-                result.append((chunk, segment))
+                return chunk, AudioSegment.from_file(full_path)
             except Exception as e:
                 print(f"Error loading audio segment {path}: {e}")
+                return chunk, None
+
+        result = []
+        total = len(todo)
+        if progress:
+            progress(0, total)
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for n, (chunk, segment) in enumerate(ex.map(load, todo), 1):
+                if segment is not None:
+                    result.append((chunk, segment))
+                if progress and (n % 25 == 0 or n == total):
+                    progress(n, total)
         return result
 
-    def merge_audio(self):
-        chunks_with_audio = self._load_chunks_with_audio()
+    @staticmethod
+    def _run_ffmpeg_with_progress(cmd, total_seconds, progress=None, timeout=None):
+        """Run an ffmpeg command, reporting progress(encoded_seconds, total_seconds).
+
+        `cmd` is a full ffmpeg argument list; -progress is added here.
+        Returns (returncode, stderr_tail).
+        """
+        import tempfile
+
+        full = [cmd[0], "-hide_banner", "-nostats", "-progress", "pipe:1"] + list(cmd[1:])
+        with tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=err,
+                                    stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
+                                    errors="replace")
+            t0 = time.time()
+            for line in proc.stdout:
+                if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                    try:
+                        secs = int(line.split("=", 1)[1]) / 1e6
+                    except ValueError:
+                        continue
+                    if progress:
+                        progress(min(secs, total_seconds), total_seconds)
+                if timeout and time.time() - t0 > timeout:
+                    proc.kill()
+                    break
+            proc.wait()
+            err.seek(0)
+            tail = err.read()[-1000:].decode("utf-8", errors="replace")
+        if progress and proc.returncode == 0:
+            progress(total_seconds, total_seconds)
+        return proc.returncode, tail
+
+    def merge_audio(self, progress=None):
+        """Merge every voiceline into cloned_audiobook.mp3.
+
+        progress: optional callable(phase, done, total) with phase in
+        "load" (files), "combine" (chunks), "export" (seconds of audio encoded).
+        """
+        def cb(phase):
+            return (lambda d, t: progress(phase, d, t)) if progress else None
+
+        chunks_with_audio = self._load_chunks_with_audio(progress=cb("load"))
         if not chunks_with_audio:
             return False, "No audio segments found"
 
@@ -452,11 +520,31 @@ class ProjectManager:
         pause_overrides = [chunk.get("pause_after") for chunk, _, _ in timeline]
 
         final_audio = combine_audio_with_pauses(
-            audio_segments, speakers, pause_ms, same_speaker_pause_ms, pause_overrides
+            audio_segments, speakers, pause_ms, same_speaker_pause_ms, pause_overrides,
+            progress=cb("combine"),
         )
+        del audio_segments, timeline, chunks_with_audio
+
         output_filename = "cloned_audiobook.mp3"
         output_path = os.path.join(self.root_dir, output_filename)
-        final_audio.export(output_path, format="mp3")
+        temp_wav = os.path.join(self.root_dir, "temp_merge_combined.wav")
+        total_s = len(final_audio) / 1000.0
+        try:
+            final_audio.export(temp_wav, format="wav")
+            del final_audio
+            code, err = self._run_ffmpeg_with_progress(
+                [AudioSegment.converter or "ffmpeg", "-y", "-i", temp_wav,
+                 "-f", "mp3", "-b:a", AUDIOBOOK_MP3_BITRATE, output_path],
+                total_s, progress=cb("export"))
+            if code != 0:
+                print(f"FFmpeg stderr: {err}")
+                return False, f"FFmpeg failed (exit {code})"
+        finally:
+            if os.path.exists(temp_wav):
+                try:
+                    os.remove(temp_wav)
+                except OSError:
+                    pass
 
         return True, output_filename
 
@@ -538,7 +626,7 @@ class ProjectManager:
 
         return True, zip_path
 
-    def merge_m4b(self, per_chunk_chapters=False, metadata=None):
+    def merge_m4b(self, per_chunk_chapters=False, metadata=None, progress=None):
         """Merge audio chunks into an M4B audiobook with chapter markers.
 
         Args:
@@ -551,7 +639,11 @@ class ProjectManager:
             tuple: (success: bool, message: str)
         """
         metadata = metadata or {}
-        chunks_with_audio = self._load_chunks_with_audio()
+
+        def cb(phase):
+            return (lambda d, t: progress(phase, d, t)) if progress else None
+
+        chunks_with_audio = self._load_chunks_with_audio(progress=cb("load"))
         if not chunks_with_audio:
             return False, "No audio segments found"
 
@@ -571,8 +663,11 @@ class ProjectManager:
         speakers = [chunk["speaker"] for chunk, _, _ in timeline]
         pause_overrides = [chunk.get("pause_after") for chunk, _, _ in timeline]
         final_audio = combine_audio_with_pauses(
-            audio_segments, speakers, pause_ms, same_speaker_pause_ms, pause_overrides
+            audio_segments, speakers, pause_ms, same_speaker_pause_ms, pause_overrides,
+            progress=cb("combine"),
         )
+        del audio_segments
+        total_s = len(final_audio) / 1000.0
 
         temp_wav = os.path.join(self.root_dir, "temp_m4b_combined.wav")
         meta_path = os.path.join(self.root_dir, "temp_m4b_meta.txt")
@@ -580,6 +675,7 @@ class ProjectManager:
 
         try:
             final_audio.export(temp_wav, format="wav")
+            del final_audio
 
             # Phase 4 — Write FFmpeg metadata file with book metadata
             meta_lines = [";FFMETADATA1"]
@@ -621,10 +717,12 @@ class ProjectManager:
                 "-movflags", "+faststart",
                 output_path
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-            if result.returncode != 0:
-                print(f"FFmpeg stderr: {result.stderr[-500:]}")
-                return False, f"FFmpeg failed (exit {result.returncode})"
+            # No fixed 10-minute timeout any more: a whole novel takes longer
+            # than that to encode, and the progress now shows it is moving.
+            code, err = self._run_ffmpeg_with_progress(cmd, total_s, progress=cb("export"))
+            if code != 0:
+                print(f"FFmpeg stderr: {err[-500:]}")
+                return False, f"FFmpeg failed (exit {code})"
 
         finally:
             for tmp in [temp_wav, meta_path]:
@@ -648,7 +746,8 @@ class ProjectManager:
 
     # Regex for detecting chapter/section headings in chunk text
     _HEADING_RE = re.compile(
-        r'^(chapter|part|book|volume|prologue|epilogue|introduction|conclusion|act|section)\b',
+        r'^(chapter|part|book|volume|prologue|epilogue|introduction|conclusion|act|section|'
+        r'capitolo|parte|libro|volume|prologo|epilogo|introduzione|conclusione|atto|sezione|premessa|prefazione|postfazione)\b',
         re.IGNORECASE
     )
 
@@ -689,7 +788,7 @@ class ProjectManager:
             start_ms = timeline[0][2]
             last_before = heading_indices[0] - 1
             end_ms = timeline[last_before][2] + len(timeline[last_before][1])
-            chapters.append(("Introduction", start_ms, end_ms))
+            chapters.append(("Introduzione", start_ms, end_ms))
 
         # Each heading starts a chapter that runs until the next heading
         for idx, head_i in enumerate(heading_indices):
@@ -948,7 +1047,7 @@ class ProjectManager:
 
                         mp3_filename = f"{filename_base}.mp3"
                         mp3_filepath = os.path.join(self.voicelines_dir, mp3_filename)
-                        segment.export(mp3_filepath, format="mp3")
+                        segment.export(mp3_filepath, format="mp3", bitrate=VOICELINE_MP3_BITRATE)
 
                         # Validate: conda ffmpeg often lacks libmp3lame, producing
                         # a tiny (~428 byte) header-only file without raising an error

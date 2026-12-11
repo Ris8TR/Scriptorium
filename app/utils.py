@@ -4,11 +4,30 @@ import time
 import tempfile
 
 
-def atomic_json_write(data, target_path, max_retries=5):
+# Windows error codes raised by os.replace while another process (the web app
+# reading the file, an antivirus scan) has the target open.
+_WINERROR_ACCESS_DENIED = 5
+_WINERROR_SHARING_VIOLATION = 32
+
+
+def _is_file_locked_error(e):
+    """True for the transient "file in use" failures of os.replace on Windows.
+
+    On Windows these come as PermissionError with errno 13 (EACCES) and the
+    Windows code in ``winerror``; the message is in the system language
+    ("Accesso negato" on Italian Windows), so it cannot be matched as text.
+    """
+    return (
+        isinstance(e, PermissionError)
+        or getattr(e, "winerror", None) in (_WINERROR_ACCESS_DENIED, _WINERROR_SHARING_VIOLATION)
+    )
+
+
+def atomic_json_write(data, target_path, max_retries=10):
     """Atomically write JSON data using a temp file and os.replace.
 
-    Includes retry logic with exponential backoff for Windows file locking
-    (Access is denied / file in use errors).
+    Retries with exponential backoff (about 6 s in all) while Windows reports
+    the target as locked, e.g. when the web app is reading it at that moment.
     """
     directory = os.path.dirname(target_path) or "."
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
@@ -21,13 +40,8 @@ def atomic_json_write(data, target_path, max_retries=5):
                 os.replace(tmp_path, target_path)
                 return
             except OSError as e:
-                if attempt < max_retries - 1 and (
-                    e.errno == 5
-                    or "Access is denied" in str(e)
-                    or "being used by another process" in str(e)
-                ):
-                    delay = 0.05 * (2 ** attempt)
-                    time.sleep(delay)
+                if attempt < max_retries - 1 and _is_file_locked_error(e):
+                    time.sleep(min(0.05 * (2 ** attempt), 1.0))
                     continue
                 raise
     finally:
@@ -36,3 +50,89 @@ def atomic_json_write(data, target_path, max_retries=5):
                 os.remove(tmp_path)
             except OSError:
                 pass
+
+
+def apply_llm_thinking(client, enable_thinking):
+    """Turn the model's hidden "thinking" on or off for every chat call of ``client``.
+
+    Reasoning models (Gemma 4, Qwen3, ...) think by default before answering.
+    That thinking is returned apart from the answer, can use more tokens than
+    the answer itself, and on some passages never ends: the call then hits
+    max_tokens with an empty answer. With ``enable_thinking`` False every
+    request asks the server to skip it (``chat_template_kwargs``, understood
+    by llama.cpp, vLLM, Unsloth Studio, LM Studio). If the server rejects that
+    field, the request is sent again without it and the field is not sent
+    again for this client.
+    """
+    if enable_thinking:
+        return client
+    import openai
+
+    completions = client.chat.completions
+    original_create = completions.create
+    state = {"supported": True}
+
+    def create(*args, **kwargs):
+        if not state["supported"]:
+            return original_create(*args, **kwargs)
+        extra_body = dict(kwargs.get("extra_body") or {})
+        template_kwargs = dict(extra_body.get("chat_template_kwargs") or {})
+        template_kwargs.setdefault("enable_thinking", False)
+        extra_body["chat_template_kwargs"] = template_kwargs
+        try:
+            return original_create(*args, **{**kwargs, "extra_body": extra_body})
+        except openai.BadRequestError as e:
+            state["supported"] = False
+            print(f"The LLM server does not accept the option that turns thinking off ({e}); continuing without it.")
+            return original_create(*args, **kwargs)
+
+    completions.create = create
+    return client
+
+
+def reasoning_text(message):
+    """Return the hidden reasoning a server sent with ``message`` ('' if none)."""
+    extra = getattr(message, "model_extra", None) or {}
+    return extra.get("reasoning_content") or extra.get("reasoning") or ""
+
+
+def msg(text, **params):
+    """A message the web UI shows translated.
+
+    ``text`` is the English template ("{n} entries"), which is also the key of
+    the UI translation catalogs; ``params`` fill its placeholders. Use
+    ``msg_text`` to get the English sentence for logs.
+    """
+    return {"msg": text, "params": params}
+
+
+def msg_text(m):
+    """English text of a message made by ``msg`` (plain strings pass through)."""
+    if isinstance(m, dict) and "msg" in m:
+        try:
+            return m["msg"].format(**(m.get("params") or {}))
+        except (KeyError, IndexError, ValueError):
+            return m["msg"]
+    return "" if m is None else str(m)
+
+
+def safe_extract_zip(zf, dest_dir):
+    """Extract a zipfile.ZipFile into dest_dir, refusing entries that would land outside it.
+
+    Every member is checked before anything is written: an absolute path, a
+    drive letter or a ``..`` that climbs out of dest_dir raises ValueError and
+    leaves dest_dir untouched. (zipfile.extractall alone would silently
+    rewrite such names; an upload that contains them is rejected instead.)
+    """
+    root = os.path.realpath(dest_dir)
+    for info in zf.infolist():
+        name = info.filename
+        normalized = name.replace("\\", "/")
+        if (not normalized or normalized.startswith("/")
+                or (len(normalized) > 1 and normalized[1] == ":")
+                or os.path.isabs(name)):
+            raise ValueError(f"Unsafe path in ZIP: {name}")
+        target = os.path.realpath(os.path.join(root, *normalized.split("/")))
+        if os.path.commonpath([root, target]) != root:
+            raise ValueError(f"Unsafe path in ZIP: {name}")
+    zf.extractall(root)

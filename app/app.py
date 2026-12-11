@@ -15,18 +15,22 @@ import time
 import queue
 import threading
 import zipfile
+import requests
+import asyncio
+import tempfile
 import subprocess
 import aiofiles
-from utils import atomic_json_write
-from html.parser import HTMLParser
+from utils import atomic_json_write, safe_extract_zip
+from series import SeriesStore, SeriesError
+import script_progress
+from epub_book import extract_epub_chapters, chapter_index, select_text
 import xml.etree.ElementTree as ET
 from math import ceil
 
 # Import ProjectManager
 from project import ProjectManager
-from default_prompts import load_default_prompts
-from review_prompts import load_review_prompts
-from persona_prompts import load_persona_prompts
+import languages
+import prompt_library
 from hf_utils import fetch_builtin_manifest, download_builtin_adapter, is_adapter_downloaded
 
 # Setup logging
@@ -46,8 +50,14 @@ M4B_PATH = os.path.join(ROOT_DIR, "audiobook.m4b")
 UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 SCRIPTS_DIR = os.path.join(ROOT_DIR, "scripts")
 CHUNKS_PATH = os.path.join(ROOT_DIR, "chunks.json")
+SCRIPT_PROGRESS_PATH = script_progress.progress_path(ROOT_DIR)
 DESIGNED_VOICES_DIR = os.path.join(ROOT_DIR, "designed_voices")
 CLONE_VOICES_DIR = os.path.join(ROOT_DIR, "clone_voices")
+# Voice actors: voice_actors/<actor>/<voice>/ref.wav (+ optional ref.txt with its
+# transcript). Installs made before the folder was renamed keep using "Voci".
+VOICE_ACTORS_NAME = "Voci" if (os.path.isdir(os.path.join(ROOT_DIR, "Voci"))
+                               and not os.path.isdir(os.path.join(ROOT_DIR, "voice_actors"))) else "voice_actors"
+VOICE_ACTORS_DIR = os.path.join(ROOT_DIR, VOICE_ACTORS_NAME)
 LORA_MODELS_DIR = os.path.join(ROOT_DIR, "lora_models")
 LORA_DATASETS_DIR = os.path.join(ROOT_DIR, "lora_datasets")
 BUILTIN_LORA_DIR = os.path.join(ROOT_DIR, "builtin_lora")
@@ -79,6 +89,10 @@ app.mount("/designed_voices", StaticFiles(directory=DESIGNED_VOICES_DIR), name="
 
 # Clone voices directory for user-uploaded reference audio
 app.mount("/clone_voices", StaticFiles(directory=CLONE_VOICES_DIR), name="clone_voices")
+
+# Voice actors' reference audio (listened to from the Voices tab)
+os.makedirs(VOICE_ACTORS_DIR, exist_ok=True)
+app.mount(f"/{VOICE_ACTORS_NAME}", StaticFiles(directory=VOICE_ACTORS_DIR), name="voice_actors")
 
 # LoRA models directory for trained adapter test audio
 app.mount("/lora_models", StaticFiles(directory=LORA_MODELS_DIR), name="lora_models")
@@ -196,12 +210,19 @@ class LLMConfig(BaseModel):
     base_url: str
     api_key: str
     model_name: str
+    provider: str = "local"  # "local" (OpenAI-compatible server) or "claude" (Anthropic API)
+
+class ClaudeConfig(BaseModel):
+    api_key: str = ""  # empty = ANTHROPIC_API_KEY or an `ant auth login` profile
+    model: str = "claude-opus-5-5"
+    effort: str = "low"  # low | medium | high: how much Claude thinks per chunk
+    max_tokens: int = 32000
 
 class TTSConfig(BaseModel):
     mode: str = "local"  # "local" or "external"
     url: str = "http://127.0.0.1:7860"  # external mode only
     device: str = "auto"  # local mode: "auto", "cuda:0", "cpu", etc.
-    language: str = "English"  # TTS language
+    language: str = "English"  # TTS language, also the book language (picks the prompts)
     parallel_workers: int = 2  # concurrent TTS workers
     batch_seed: Optional[int] = None  # Single seed for batch mode, None/-1 = random
     compile_codec: bool = False  # torch.compile the codec for ~3-4x batch throughput (slow first run)
@@ -212,6 +233,15 @@ class TTSConfig(BaseModel):
     batch_group_by_type: bool = False  # group chunks by voice type for efficient batching
     pause_between_speakers_ms: int = 500  # silence (ms) between different speakers during merge
     pause_same_speaker_ms: int = 250  # silence (ms) when same speaker continues during merge
+    # Engine for clone voices: "qwen" (Qwen3-TTS) or "chatterbox" (Chatterbox Multilingual,
+    # installed in app/env_chatterbox by install_chatterbox.bat)
+    clone_engine: str = "qwen"
+    chatterbox_exaggeration: float = 0.5  # emotion intensity, 0.25 - 2
+    chatterbox_cfg_weight: float = 0.5  # adherence to the reference / pacing, 0 - 1
+    chatterbox_temperature: float = 0.8
+    # Settings edited by hand in config.json (clone_language, clone_temperature,
+    # chatterbox_python...) are kept when the page saves the configuration.
+    model_config = {"extra": "allow"}
 
 class GenerationConfig(BaseModel):
     chunk_size: int = 3000
@@ -223,6 +253,7 @@ class GenerationConfig(BaseModel):
     presence_penalty: float = 0.0
     banned_tokens: List[str] = []
     merge_narrators: bool = False
+    llm_thinking: bool = False  # let reasoning models think before answering (slower, may never finish)
 
 class PromptConfig(BaseModel):
     system_prompt: Optional[str] = None
@@ -233,8 +264,16 @@ class PromptConfig(BaseModel):
     persona_user_prompt: Optional[str] = None
     persona_advanced_prompt: Optional[str] = None
 
+class MiniMaxConfig(BaseModel):
+    provider: str = "none"  # "none" or "minimax": cloud voice cloning / design
+    api_key: str = ""  # empty = MINIMAX_API_KEY environment variable
+    region: str = "global"  # "global" (api.minimax.io) or "china" (api.minimaxi.com)
+    voice_clone_model: str = "speech-2.8-hd"  # speech-2.8-hd, speech-2.6-hd, speech-02-hd, speech-01-hd
+
 class AppConfig(BaseModel):
     llm: LLMConfig
+    claude: Optional[ClaudeConfig] = None
+    minimax: Optional[MiniMaxConfig] = None
     tts: TTSConfig
     prompts: Optional[PromptConfig] = None
     generation: Optional[GenerationConfig] = None
@@ -250,6 +289,32 @@ class VoiceConfigItem(BaseModel):
     adapter_id: Optional[str] = None
     adapter_path: Optional[str] = None
     description: Optional[str] = ""  # voice description (for design type)
+    alias_of: Optional[str] = None  # speaker whose voice this one reuses
+    actor: Optional[str] = None  # voice actor folder in voice_actors/ (clone type)
+    actor_voice: Optional[str] = None  # voice folder inside the actor folder
+    voice_id: Optional[str] = None  # MiniMax voice id (cloned or designed in the cloud)
+
+
+class AutoAssignRequest(BaseModel):
+    actor: str
+    reanalyze: bool = False  # ask the LLM again about every character, ignoring the cache
+
+
+class AssignmentItem(BaseModel):
+    name: str
+    voice: str
+    alias_of: Optional[str] = None
+
+
+class ApplyAssignmentRequest(BaseModel):
+    actor: str
+    assignments: List[AssignmentItem]
+
+
+class ActorRefTextRequest(BaseModel):
+    actor: str
+    voice: str
+    text: str = ""
 
 class ChunkUpdate(BaseModel):
     text: Optional[str] = None
@@ -355,7 +420,7 @@ class BatchPreparerRequest(BaseModel):
 
 # Global state for process tracking
 process_state = {
-    "script": {"running": False, "logs": []},
+    "script": {"running": False, "logs": [], "cancel": False, "process": None},
     "persona": {"running": False, "logs": [], "cancel": False, "process": None},
     "audio": {"running": False, "logs": [], "cancel": False},
     "audacity_export": {"running": False, "logs": []},
@@ -366,6 +431,7 @@ process_state = {
     "dataset_builder": {"running": False, "logs": [], "cancel": False},
     "preparer": {"running": False, "logs": [], "cancel": False, "process": None, "status": "idle", "output_file": None},
     "batch_preparer": {"running": False, "logs": [], "cancel": False, "tasks": [], "current_task_idx": -1},
+    "voice_assign": {"running": False, "logs": [], "cancel": False, "result": None, "error": None},
 }
 
 def run_process(command: List[str], task_name: str):
@@ -476,7 +542,8 @@ async def get_config():
         "tts": {
             "mode": "local",
             "url": "http://127.0.0.1:7860",
-            "device": "auto"
+            "device": "auto",
+            "language": "English"
         },
         "prompts": {
             "system_prompt": "",
@@ -484,73 +551,19 @@ async def get_config():
         }
     }
 
-    if not os.path.exists(CONFIG_PATH):
-        sys_prompt, usr_prompt = load_default_prompts()
-        default_config["prompts"]["system_prompt"] = sys_prompt
-        default_config["prompts"]["user_prompt"] = usr_prompt
-        try:
-            rev_sys, rev_usr = load_review_prompts()
-            default_config["prompts"]["review_system_prompt"] = rev_sys
-            default_config["prompts"]["review_user_prompt"] = rev_usr
-        except RuntimeError:
-            pass
-        try:
-            per_sys, per_usr, per_adv = load_persona_prompts()
-            default_config["prompts"]["persona_system_prompt"] = per_sys
-            default_config["prompts"]["persona_user_prompt"] = per_usr
-            default_config["prompts"]["persona_advanced_prompt"] = per_adv
-        except RuntimeError:
-            pass
-        config = default_config
-    else:
+    if os.path.exists(CONFIG_PATH):
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             config = json.load(f)
-
-    # Ensure prompts section exists with defaults from file
-    if "prompts" not in config:
-        sys_prompt, usr_prompt = load_default_prompts()
-        prompts = {"system_prompt": sys_prompt, "user_prompt": usr_prompt}
-        try:
-            rev_sys, rev_usr = load_review_prompts()
-            prompts["review_system_prompt"] = rev_sys
-            prompts["review_user_prompt"] = rev_usr
-        except RuntimeError:
-            pass
-        try:
-            per_sys, per_usr, per_adv = load_persona_prompts()
-            prompts["persona_system_prompt"] = per_sys
-            prompts["persona_user_prompt"] = per_usr
-            prompts["persona_advanced_prompt"] = per_adv
-        except RuntimeError:
-            pass
-        config["prompts"] = prompts
     else:
-        if not config["prompts"].get("system_prompt") or not config["prompts"].get("user_prompt"):
-            sys_prompt, usr_prompt = load_default_prompts()
-            if not config["prompts"].get("system_prompt"):
-                config["prompts"]["system_prompt"] = sys_prompt
-            if not config["prompts"].get("user_prompt"):
-                config["prompts"]["user_prompt"] = usr_prompt
-        if not config["prompts"].get("review_system_prompt") or not config["prompts"].get("review_user_prompt"):
-            try:
-                rev_sys, rev_usr = load_review_prompts()
-                if not config["prompts"].get("review_system_prompt"):
-                    config["prompts"]["review_system_prompt"] = rev_sys
-                if not config["prompts"].get("review_user_prompt"):
-                    config["prompts"]["review_user_prompt"] = rev_usr
-            except RuntimeError:
-                pass  # review_prompts.txt missing or malformed — leave fields empty
-        if not config["prompts"].get("persona_system_prompt") or not config["prompts"].get("persona_user_prompt") or not config["prompts"].get("persona_advanced_prompt"):
-            try:
-                per_sys, per_usr, per_adv = load_persona_prompts()
-                if not config["prompts"].get("persona_system_prompt"):
-                    config["prompts"]["persona_system_prompt"] = per_sys
-                if not config["prompts"].get("persona_user_prompt"):
-                    config["prompts"]["persona_user_prompt"] = per_usr
-                if not config["prompts"].get("persona_advanced_prompt"):
-                    config["prompts"]["persona_advanced_prompt"] = per_adv
-            except RuntimeError:
-                pass
+        config = default_config
+
+    # Prompts the user has not edited show the defaults of the book language
+    defaults = prompt_library.defaults(languages.book_language(config))
+    prompts = config.get("prompts") or {}
+    for key, default in defaults.items():
+        if prompt_library.is_default(key, prompts.get(key)):
+            prompts[key] = default
+    config["prompts"] = prompts
 
     # Include current input file info if available
     state_path = os.path.join(ROOT_DIR, "state.json")
@@ -567,146 +580,102 @@ async def get_config():
     return config
 
 @app.get("/api/default_prompts")
-async def get_default_prompts():
-    system_prompt, user_prompt = load_default_prompts()
-    result = {
-        "system_prompt": system_prompt,
-        "user_prompt": user_prompt
-    }
-    try:
-        review_sys, review_usr = load_review_prompts()
-        result["review_system_prompt"] = review_sys
-        result["review_user_prompt"] = review_usr
-    except RuntimeError:
-        pass
-    try:
-        persona_sys, persona_usr, persona_adv = load_persona_prompts()
-        result["persona_system_prompt"] = persona_sys
-        result["persona_user_prompt"] = persona_usr
-        result["persona_advanced_prompt"] = persona_adv
-    except RuntimeError:
-        pass
-    return result
+async def get_default_prompts(language: Optional[str] = None):
+    """Default prompts for a book language (the configured one when omitted)."""
+    if language is None and os.path.exists(CONFIG_PATH):
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            language = languages.book_language(json.load(f))
+    return prompt_library.defaults(language)
 
 @app.post("/api/config")
 async def save_config(config: AppConfig):
     os.makedirs(os.path.dirname(CONFIG_PATH) or ".", exist_ok=True)
+    data = config.model_dump()
+    # Sections the page did not send keep their saved values
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            saved = {}
+        for key in ("claude", "minimax"):
+            if data.get(key) is None and saved.get(key) is not None:
+                data[key] = saved[key]
+        # TTS settings that only exist in config.json (clone_language, chatterbox_python...)
+        for key, value in (saved.get("tts") or {}).items():
+            data["tts"].setdefault(key, value)
+    # A prompt equal to a shipped default is stored empty, so it keeps following
+    # the book language; only real edits are saved.
+    for key, value in (data.get("prompts") or {}).items():
+        if key in prompt_library.CONFIG_KEYS and prompt_library.is_default(key, value):
+            data["prompts"][key] = ""
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(config.model_dump(), f, indent=2, ensure_ascii=False)
+        json.dump(data, f, indent=2, ensure_ascii=False)
     # Reset engine so it picks up new TTS settings on next use
     project_manager.engine = None
     return {"status": "saved"}
 
-class _HTMLTextExtractor(HTMLParser):
-    """Strip HTML tags from EPUB content, preserving block-level structure."""
-    BLOCK_TAGS = frozenset({
-        'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-        'li', 'blockquote', 'br', 'hr', 'tr', 'section', 'article',
-    })
-    SKIP_TAGS = frozenset({'style', 'script'})
-
-    def __init__(self):
-        super().__init__()
-        self.parts = []
-        self._pending_newline = False
-        self._skip_depth = 0
-
-    def handle_starttag(self, tag, attrs):
-        tag = tag.lower()
-        if tag in self.SKIP_TAGS:
-            self._skip_depth += 1
-        elif tag in self.BLOCK_TAGS:
-            self._pending_newline = True
-
-    def handle_endtag(self, tag):
-        if tag.lower() in self.SKIP_TAGS and self._skip_depth > 0:
-            self._skip_depth -= 1
-
-    def handle_data(self, data):
-        if self._skip_depth > 0:
-            return
-        if self._pending_newline and self.parts:
-            self.parts.append('\n')
-            self._pending_newline = False
-        self.parts.append(data)
-
-    def get_text(self):
-        return ''.join(self.parts)
-
-
-def extract_epub_text(epub_path: str) -> str:
-    """Extract plain text from an EPUB file, ordered by spine (reading order).
-
-    Parses the EPUB ZIP structure directly using stdlib only:
-    META-INF/container.xml -> .opf manifest+spine -> XHTML content files.
-    """
-    with zipfile.ZipFile(epub_path, 'r') as zf:
-        # 1. Find the OPF file path from container.xml
-        container_xml = zf.read('META-INF/container.xml')
-        container = ET.fromstring(container_xml)
-        ns = {'c': 'urn:oasis:names:tc:opendocument:xmlns:container'}
-        rootfile_el = container.find('.//c:rootfile', ns)
-        if rootfile_el is None:
-            raise ValueError("Invalid EPUB: no rootfile found in container.xml")
-        opf_path = rootfile_el.get('full-path')
-
-        # 2. Parse the OPF to get manifest (id->href) and spine (reading order)
-        opf_xml = zf.read(opf_path)
-        opf = ET.fromstring(opf_xml)
-        # Detect OPF namespace (varies between EPUB 2 and 3)
-        opf_ns = opf.tag.split('}')[0] + '}' if '}' in opf.tag else ''
-
-        # Build manifest: id -> href (resolve relative to OPF directory)
-        opf_dir = opf_path.rsplit('/', 1)[0] + '/' if '/' in opf_path else ''
-        manifest = {}
-        for item in opf.findall(f'.//{opf_ns}item'):
-            item_id = item.get('id')
-            href = item.get('href')
-            media_type = item.get('media-type', '')
-            if item_id and href and 'html' in media_type:
-                manifest[item_id] = opf_dir + href
-
-        # Get spine order
-        spine_ids = []
-        for itemref in opf.findall(f'.//{opf_ns}itemref'):
-            idref = itemref.get('idref')
-            if idref:
-                spine_ids.append(idref)
-
-        # 3. Extract text from each spine item in order
-        chapters = []
-        for item_id in spine_ids:
-            href = manifest.get(item_id)
-            if href is None:
-                continue
+def _load_state():
+    state_path = os.path.join(ROOT_DIR, "state.json")
+    if os.path.exists(state_path):
+        with open(state_path, "r", encoding="utf-8") as f:
             try:
-                html_bytes = zf.read(href)
-            except KeyError:
-                continue
-            html_content = html_bytes.decode('utf-8', errors='replace')
-            extractor = _HTMLTextExtractor()
-            extractor.feed(html_content)
-            text = extractor.get_text().strip()
-            if text:
-                chapters.append(text)
+                return json.load(f)
+            except (json.JSONDecodeError, ValueError):
+                pass
+    return {}
 
-    return '\n\n'.join(chapters)
+
+def _save_state(state):
+    with open(os.path.join(ROOT_DIR, "state.json"), "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, ensure_ascii=False)
+
+
+def _chapters_path_for(txt_path: str) -> str:
+    return txt_path.rsplit('.', 1)[0] + '.chapters.json'
+
+
+def _selection_path_for(txt_path: str) -> str:
+    """Text of the selected chapters, given to the script generator."""
+    return txt_path.rsplit('.', 1)[0] + '.selection.txt'
+
+
+def _current_chapters():
+    """(chapter index, input text path) of the uploaded EPUB, or (None, path)."""
+    state = _load_state()
+    input_file = state.get("input_file_path") or ""
+    path = state.get("chapters_path")
+    if not input_file or not path or not os.path.exists(path):
+        return None, input_file
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None, input_file
+    if data.get("text_file") != os.path.basename(input_file):
+        return None, input_file
+    return data.get("chapters") or None, input_file
 
 
 @app.post("/api/upload")
 async def upload_file(file: UploadFile = File(...)):
+    _refuse_while_series_open()
     file_path = os.path.join(UPLOADS_DIR, file.filename)
     async with aiofiles.open(file_path, 'wb') as out_file:
         content = await file.read()
         await out_file.write(content)
 
-    # Convert EPUB to plain text
+    # Convert EPUB to plain text (chapters joined by a blank line) and keep
+    # the chapter list next to it, so the Script tab can pick chapters.
+    chapters = None
+    chapters_path = None
     if file.filename.lower().endswith('.epub'):
         try:
-            text = extract_epub_text(file_path)
+            epub_chapters = extract_epub_chapters(file_path)
         except Exception as e:
             os.remove(file_path)
             raise HTTPException(status_code=400, detail=f"Failed to process EPUB: {e}")
+        text = '\n\n'.join(ch["text"] for ch in epub_chapters)
         if not text.strip():
             os.remove(file_path)
             raise HTTPException(status_code=400, detail="No readable text content found in EPUB.")
@@ -714,30 +683,68 @@ async def upload_file(file: UploadFile = File(...)):
         with open(txt_path, 'w', encoding='utf-8') as f:
             f.write(text)
         file_path = txt_path
+        chapters = chapter_index(epub_chapters)
+        chapters_path = _chapters_path_for(txt_path)
+        atomic_json_write({"text_file": os.path.basename(txt_path), "chapters": chapters}, chapters_path)
 
     # Save input path to state.json to be compatible with original scripts if needed
-    state_path = os.path.join(ROOT_DIR, "state.json")
-    state = {}
-    if os.path.exists(state_path):
-        with open(state_path, "r", encoding="utf-8") as f:
-            try:
-                state = json.load(f)
-            except (json.JSONDecodeError, ValueError):
-                pass
-
+    state = _load_state()
     state["input_file_path"] = file_path
-    with open(state_path, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
+    state.pop("chapter_selection", None)
+    if chapters_path:
+        state["chapters_path"] = chapters_path
+    else:
+        state.pop("chapters_path", None)
+    _save_state(state)
 
-    return {"filename": file.filename, "path": file_path}
+    return {"filename": file.filename, "path": file_path, "chapters": chapters}
+
+
+@app.get("/api/chapters")
+async def get_chapters():
+    """Chapters of the uploaded EPUB (empty for plain text) and the last selection."""
+    chapters, input_file = _current_chapters()
+    selection = _load_state().get("chapter_selection")
+    return {
+        "input_name": os.path.basename(input_file) if input_file else "",
+        "chapters": chapters or [],
+        "selected": selection if chapters and selection is not None else None,
+        "chars_per_minute": 900,
+    }
 
 class GenerateScriptRequest(BaseModel):
     single_speaker: bool = False
-    speaker_name: str = "Narrator"
+    speaker_name: str = "Narratore"
     instruct: str = "Neutral narration."
+    # Continue the run saved in script_progress.json instead of starting over.
+    resume: bool = False
+    # With resume: (re)generate only these chunks (1-based). Empty = pending + failed.
+    chunks: List[int] = []
+    # EPUB only: indices (0-based) of the chapters to put in the script.
+    # None = the whole book.
+    chapters: Optional[List[int]] = None
 
 @app.post("/api/generate_script")
 async def generate_script(background_tasks: BackgroundTasks, request: GenerateScriptRequest = GenerateScriptRequest()):
+    _refuse_while_series_open()
+    if process_state["script"]["running"]:
+        raise HTTPException(status_code=400, detail="Script generation already running")
+
+    if request.resume:
+        progress = script_progress.load_progress(SCRIPT_PROGRESS_PATH)
+        if not progress:
+            raise HTTPException(status_code=400, detail="There is no generation to resume.")
+        total = len(progress["chunks"])
+        bad = [i for i in request.chunks if i < 1 or i > total]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"No such chunks: {bad}")
+        cmd = [sys.executable, "-u", "generate_script.py", "--resume"]
+        if request.chunks:
+            cmd += ["--chunks", ",".join(str(i) for i in sorted(set(request.chunks)))]
+        process_state["script"]["cancel"] = False
+        background_tasks.add_task(run_process, cmd, "script")
+        return {"status": "started", "resume": True}
+
     # Get input file from state.json
     state_path = os.path.join(ROOT_DIR, "state.json")
     if not os.path.exists(state_path):
@@ -750,21 +757,126 @@ async def generate_script(background_tasks: BackgroundTasks, request: GenerateSc
     if not input_file:
          raise HTTPException(status_code=400, detail="No input file found in state")
 
-    if process_state["script"]["running"]:
-         raise HTTPException(status_code=400, detail="Script generation already running")
+    # Only the selected chapters go into the generation input; the script,
+    # and so the audio, contain nothing else.
+    chapters, _ = _current_chapters()
+    state = _load_state()
+    if chapters and request.chapters is not None:
+        selected = sorted({i for i in request.chapters if 0 <= i < len(chapters)})
+        if not selected:
+            raise HTTPException(status_code=400, detail="Select at least one chapter.")
+        state["chapter_selection"] = selected
+        if len(selected) < len(chapters):
+            with open(input_file, "r", encoding="utf-8") as f:
+                full_text = f.read()
+            selection_file = _selection_path_for(input_file)
+            with open(selection_file, "w", encoding="utf-8") as f:
+                f.write(select_text(full_text, chapters, selected))
+            logger.info(f"Script from {len(selected)} of {len(chapters)} chapters")
+            input_file = selection_file
+    else:
+        state.pop("chapter_selection", None)
+    state["generation_input_path"] = input_file
+    _save_state(state)
 
     cmd = [sys.executable, "-u", "generate_script.py", input_file]
     if request.single_speaker:
         cmd += [
             "--single-speaker",
-            "--speaker-name", request.speaker_name or "Narrator",
+            "--speaker-name", request.speaker_name or "Narratore",
             "--instruct", request.instruct or "Neutral narration.",
         ]
+    process_state["script"]["cancel"] = False
     background_tasks.add_task(run_process, cmd, "script")
     return {"status": "started"}
 
+
+@app.post("/api/cancel_script")
+async def cancel_script():
+    """Stop script generation. Chunks finished so far stay saved and can be resumed."""
+    state = process_state["script"]
+    if not state["running"]:
+        return {"status": "not_running"}
+    state["cancel"] = True
+    state["logs"].append("Stop requested: saving progress...")
+    return {"status": "cancelling"}
+
+
+def _load_settled_progress():
+    """Load script_progress.json; when no generation is running, chunks left
+    half-regenerated by a killed run get their previous result back (in memory)."""
+    progress = script_progress.load_progress(SCRIPT_PROGRESS_PATH)
+    if progress and not process_state["script"]["running"]:
+        script_progress.restore_unprocessed(progress)
+    return progress
+
+
+def _current_input_file():
+    """The text the last generation was started from: the uploaded book or its chapter selection."""
+    state = _load_state()
+    input_file = state.get("input_file_path") or ""
+    generated = state.get("generation_input_path") or ""
+    if input_file and generated in (input_file, _selection_path_for(input_file)):
+        return generated
+    return input_file
+
+
+@app.get("/api/script_progress")
+async def get_script_progress():
+    """Chunk-by-chunk state of the current/last LLM script generation (no texts)."""
+    progress = _load_settled_progress()
+    if not progress:
+        return {"exists": False, "running": process_state["script"]["running"]}
+    data = script_progress.summary(progress, running=process_state["script"]["running"])
+    current = _current_input_file()
+    data["current_input_name"] = os.path.basename(current) if current else ""
+    data["matches_current_input"] = bool(current) and (
+        os.path.abspath(current) == os.path.abspath(progress.get("source_file", "")))
+    return data
+
+
+@app.get("/api/script_progress/chunk/{index}")
+async def get_script_progress_chunk(index: int):
+    """Full detail of one chunk: source text, generated entries, missing passages."""
+    progress = _load_settled_progress()
+    if not progress:
+        raise HTTPException(status_code=404, detail="No saved generation.")
+    if index < 1 or index > len(progress["chunks"]):
+        raise HTTPException(status_code=404, detail="No such chunk.")
+    return progress["chunks"][index - 1]
+
+
+@app.get("/api/script_progress/entries")
+async def get_script_progress_entries():
+    """Partial script: entries of every chunk generated so far, in book order."""
+    progress = _load_settled_progress()
+    if not progress:
+        raise HTTPException(status_code=404, detail="No saved generation.")
+    return script_progress.assembled_entries(progress)
+
+
+@app.post("/api/script_progress/apply")
+async def apply_script_progress():
+    """Use the partial script: write the chunks generated so far as the working script."""
+    _refuse_while_series_open()
+    if process_state["script"]["running"]:
+        raise HTTPException(status_code=400, detail="Wait for the generation to finish, or stop it.")
+    progress = _load_settled_progress()
+    if not progress:
+        raise HTTPException(status_code=404, detail="No saved generation.")
+    entries = script_progress.assembled_entries(progress)
+    if not entries:
+        raise HTTPException(status_code=400, detail="No entries have been generated yet.")
+    atomic_json_write(entries, SCRIPT_PATH)
+    if os.path.exists(CHUNKS_PATH):
+        os.remove(CHUNKS_PATH)
+    counts = script_progress.counts(progress)
+    missing = [ch["index"] for ch in progress["chunks"] if ch.get("status") in ("pending", "failed")]
+    return {"status": "ok", "entries": len(entries), "counts": counts, "missing_chunks": missing}
+
 @app.post("/api/review_script")
 async def review_script(background_tasks: BackgroundTasks):
+    _refuse_while_series_open()
     if not os.path.exists(SCRIPT_PATH):
         raise HTTPException(status_code=400, detail="No annotated script found. Generate a script first.")
 
@@ -776,6 +888,7 @@ async def review_script(background_tasks: BackgroundTasks):
 
 @app.post("/api/review_script_contextual")
 async def review_script_contextual(request: ContextualReviewRequest, background_tasks: BackgroundTasks):
+    _refuse_while_series_open()
     if not os.path.exists(SCRIPT_PATH):
         raise HTTPException(status_code=400, detail="No annotated script found. Generate a script first.")
 
@@ -948,10 +1061,37 @@ async def get_audiobook():
 
 # --- Chunk Management Endpoints ---
 
+_chunks_body_cache = {"key": None, "body": None}
+
 @app.get("/api/chunks")
 async def get_chunks():
+    # chunks.json is already valid JSON (written atomically): send it as it is,
+    # cached on its modification time. Re-reading and re-serializing ~7000 chunks
+    # with jsonable_encoder on the main thread for every request used to take the
+    # GIL away from audio generation while the page was open.
+    from starlette.responses import Response
+    path = project_manager.chunks_path
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key is not None:
+        if _chunks_body_cache["key"] != key:
+            with open(path, "rb") as f:
+                body = f.read()
+            try:
+                json.loads(body)
+            except ValueError:
+                body = None  # file corrotto: lascia gestire a load_chunks()
+            if body is not None:
+                _chunks_body_cache["key"] = key
+                _chunks_body_cache["body"] = body
+        if _chunks_body_cache["key"] == key:
+            return Response(content=_chunks_body_cache["body"], media_type="application/json")
     chunks = project_manager.load_chunks()
-    return chunks
+    return Response(content=json.dumps(chunks, ensure_ascii=False).encode("utf-8"),
+                    media_type="application/json")
 
 class ChunkRestoreRequest(BaseModel):
     chunk: dict
@@ -994,6 +1134,7 @@ async def delete_chunk(index: int):
 
 @app.post("/api/chunks/{index}/generate")
 async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks):
+    _refuse_while_series_open()
     chunks = project_manager.load_chunks()
     if not (0 <= index < len(chunks)):
         raise HTTPException(status_code=404, detail="Invalid chunk index")
@@ -1006,8 +1147,63 @@ async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks)
     background_tasks.add_task(task)
     return {"status": "started"}
 
+_MERGE_PHASES = {
+    # phase: (label, start %, end % of the whole job)
+    "load": ("Phase 1/3 · loading files", 0.0, 45.0),
+    "combine": ("Phase 2/3 · joining", 45.0, 55.0),
+    "export": ("Phase 3/3 · final encoding", 55.0, 100.0),
+}
+
+
+def _fmt_hms(seconds):
+    seconds = int(max(0, seconds))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _make_merge_progress(state):
+    """Progress callback(phase, done, total) for merge/M4B jobs.
+
+    Keeps state["progress"] (read by /api/status/...) and rewrites the last
+    log line instead of appending one line per update.
+    """
+    t_start = time.time()
+    phase_start = {}
+
+    def cb(phase, done, total):
+        label, lo, hi = _MERGE_PHASES.get(phase, (phase, 0.0, 100.0))
+        now = time.time()
+        phase_start.setdefault(phase, now)
+        frac = (done / total) if total else 1.0
+        frac = max(0.0, min(1.0, frac))
+        percent = lo + (hi - lo) * frac
+        elapsed_phase = now - phase_start[phase]
+        eta = (elapsed_phase / frac - elapsed_phase) if 0.02 < frac < 1.0 and elapsed_phase > 2 else None
+        if phase == "export":
+            detail = f"{_fmt_hms(done)} / {_fmt_hms(total)} of audio"
+        else:
+            detail = f"{int(done)}/{int(total)}"
+        line = f"[{percent:5.1f}%] {label}: {detail}"
+        if eta is not None:
+            line += f" — about {_fmt_hms(eta)} to finish this phase"
+        state["progress"] = {
+            "phase": phase, "label": label, "done": done, "total": total,
+            "percent": round(percent, 1), "eta_phase_s": None if eta is None else int(eta),
+            "elapsed_s": int(now - t_start), "detail": detail,
+        }
+        logs = state["logs"]
+        if logs and logs[-1].startswith("[") and "%]" in logs[-1][:9]:
+            logs[-1] = line
+        else:
+            logs.append(line)
+
+    return cb
+
+
 @app.post("/api/merge")
 async def merge_audio_endpoint(background_tasks: BackgroundTasks):
+    _refuse_while_series_open()
     # Reuse audio process state for merge if possible, or just background it
     # For simplicity, we just background it and frontend will assume it works
     # Or we can link it to process_state["audio"]
@@ -1015,8 +1211,12 @@ async def merge_audio_endpoint(background_tasks: BackgroundTasks):
     def task():
         process_state["audio"]["running"] = True
         process_state["audio"]["logs"] = ["Starting merge..."]
+        process_state["audio"]["progress"] = None
+        t0 = time.time()
         try:
-            success, msg = project_manager.merge_audio()
+            success, msg = project_manager.merge_audio(
+                progress=_make_merge_progress(process_state["audio"]))
+            process_state["audio"]["logs"].append(f"Total time: {_fmt_hms(time.time() - t0)}")
             if success:
                 process_state["audio"]["logs"].append(f"Merge complete: {msg}")
             else:
@@ -1031,6 +1231,7 @@ async def merge_audio_endpoint(background_tasks: BackgroundTasks):
                     engine.unload_models()
                 except Exception as e:
                     process_state["audio"]["logs"].append(f"Model unload warning: {e}")
+            process_state["audio"]["progress"] = None
             process_state["audio"]["running"] = False
 
     background_tasks.add_task(task)
@@ -1047,6 +1248,7 @@ async def unload_models_endpoint():
 
 @app.post("/api/export_audacity")
 async def export_audacity_endpoint(background_tasks: BackgroundTasks):
+    _refuse_while_series_open()
     if process_state["audacity_export"]["running"]:
         raise HTTPException(status_code=400, detail="Audacity export already running")
 
@@ -1084,12 +1286,14 @@ class M4bExportRequest(BaseModel):
 
 @app.post("/api/merge_m4b")
 async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: BackgroundTasks):
+    _refuse_while_series_open()
     if process_state["m4b_export"]["running"]:
         raise HTTPException(status_code=400, detail="M4B export already running")
 
     def task():
         process_state["m4b_export"]["running"] = True
         process_state["m4b_export"]["logs"] = ["Starting M4B export..."]
+        process_state["m4b_export"]["progress"] = None
         try:
             meta = {
                 "title": request.title,
@@ -1099,7 +1303,9 @@ async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: Backgr
                 "description": request.description,
                 "cover_path": os.path.join(ROOT_DIR, "m4b_cover.jpg") if os.path.exists(os.path.join(ROOT_DIR, "m4b_cover.jpg")) else "",
             }
-            success, msg = project_manager.merge_m4b(per_chunk_chapters=request.per_chunk_chapters, metadata=meta)
+            success, msg = project_manager.merge_m4b(
+                per_chunk_chapters=request.per_chunk_chapters, metadata=meta,
+                progress=_make_merge_progress(process_state["m4b_export"]))
             if success:
                 process_state["m4b_export"]["logs"].append(f"Export complete: {msg}")
             else:
@@ -1107,6 +1313,7 @@ async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: Backgr
         except Exception as e:
             process_state["m4b_export"]["logs"].append(f"Export error: {e}")
         finally:
+            process_state["m4b_export"]["progress"] = None
             process_state["m4b_export"]["running"] = False
 
     background_tasks.add_task(task)
@@ -1140,6 +1347,7 @@ async def delete_m4b_cover():
 @app.post("/api/generate_batch")
 async def generate_batch_endpoint(request: BatchGenerateRequest, background_tasks: BackgroundTasks):
     """Generate multiple chunks in parallel using configured worker count."""
+    _refuse_while_series_open()
     if process_state["audio"]["running"]:
         raise HTTPException(status_code=400, detail="Audio generation already running")
 
@@ -1199,6 +1407,7 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
 async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background_tasks: BackgroundTasks):
     """Generate multiple chunks using batch TTS API with single seed. Faster but less flexible.
     Requires custom Qwen3-TTS with /generate_batch endpoint."""
+    _refuse_while_series_open()
     if process_state["audio"]["running"]:
         raise HTTPException(status_code=400, detail="Audio generation already running")
 
@@ -1312,6 +1521,7 @@ class ScriptSaveRequest(BaseModel):
 @app.post("/api/scripts/save")
 async def save_script(request: ScriptSaveRequest):
     """Save the current annotated_script.json (and voice_config.json) under a name."""
+    _refuse_while_series_open()
     if not os.path.exists(SCRIPT_PATH):
         raise HTTPException(status_code=404, detail="No annotated script to save. Generate a script first.")
 
@@ -1334,6 +1544,7 @@ class ScriptLoadRequest(BaseModel):
 @app.post("/api/scripts/load")
 async def load_script(request: ScriptLoadRequest):
     """Load a saved script, replacing the current annotated_script.json and chunks."""
+    _refuse_while_series_open()
     if process_state["audio"]["running"]:
         raise HTTPException(status_code=409, detail="Cannot load a script while audio generation is running.")
 
@@ -1351,8 +1562,11 @@ async def load_script(request: ScriptLoadRequest):
     if os.path.exists(CHUNKS_PATH):
         os.remove(CHUNKS_PATH)
 
-    logger.info(f"Script '{request.name}' loaded")
-    return {"status": "loaded", "name": request.name}
+    # A book of a series always gets the voices of its series
+    series_name = _apply_series_voices_to_working_book(request.name)
+
+    logger.info(f"Script '{request.name}' loaded" + (f" with the voices of series '{series_name}'" if series_name else ""))
+    return {"status": "loaded", "name": request.name, "series": series_name}
 
 @app.delete("/api/scripts/{name}")
 async def delete_script(name: str):
@@ -1368,6 +1582,151 @@ async def delete_script(name: str):
 
     logger.info(f"Script '{name}' deleted")
     return {"status": "deleted", "name": name}
+
+## ── Book series (several scripts sharing one cast of voices) ────
+
+series_store = SeriesStore(ROOT_DIR, SCRIPTS_DIR)
+
+
+def _series_call(fn, *args):
+    """Run a SeriesStore method, turning SeriesError into an HTTP error."""
+    try:
+        return fn(*args)
+    except SeriesError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
+SERIES_OPEN_DETAIL = ("The voices of a book series are open for editing: "
+                      "save or close them in the Book series tab first.")
+
+
+def _refuse_while_series_open():
+    """While a series cast is open the working files hold the whole series: refuse per-book work."""
+    if series_store.active():
+        raise HTTPException(status_code=409, detail=SERIES_OPEN_DETAIL)
+
+
+def _refuse_while_busy():
+    for task in ("audio", "script", "persona", "review", "voice_assign"):
+        if process_state[task]["running"]:
+            raise HTTPException(status_code=409, detail="Wait for the running job to finish (script, voices or audio).")
+
+
+def _apply_series_voices_to_working_book(book: str):
+    """If a saved script belongs to a series, give the working voices those of the series."""
+    for s in series_store.list():
+        if book in s["books"]:
+            voices = series_store.get(s["id"])["voice_config"]
+            current = {}
+            if os.path.exists(VOICE_CONFIG_PATH):
+                try:
+                    with open(VOICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+                        current = json.load(f)
+                except (json.JSONDecodeError, ValueError):
+                    current = {}
+            current.update(voices)
+            atomic_json_write(current, VOICE_CONFIG_PATH)
+            return s["name"]
+    return None
+
+
+class SeriesCreateRequest(BaseModel):
+    name: str
+
+
+class SeriesBooksRequest(BaseModel):
+    books: List[str]
+
+
+class SeriesAddCurrentRequest(BaseModel):
+    name: str  # name to save the current script under
+
+
+class SeriesBookRequest(BaseModel):
+    book: str
+
+
+@app.get("/api/series")
+async def series_list():
+    return {"series": series_store.list(), "active": series_store.active()}
+
+
+@app.post("/api/series")
+async def series_create(request: SeriesCreateRequest):
+    sid = _series_call(series_store.create, request.name)
+    return {"status": "created", "id": sid}
+
+
+@app.delete("/api/series/{sid}")
+async def series_delete(sid: str):
+    _series_call(series_store.delete, sid)
+    return {"status": "deleted", "id": sid}
+
+
+@app.post("/api/series/{sid}/books")
+async def series_set_books(sid: str, request: SeriesBooksRequest):
+    """Set the books of the series (saved scripts, in reading order)."""
+    return _series_call(series_store.set_books, sid, request.books)
+
+
+@app.post("/api/series/{sid}/add_current")
+async def series_add_current(sid: str, request: SeriesAddCurrentRequest):
+    """Save the current script (and its voices) under a name and add it to the series."""
+    _refuse_while_series_open()
+    if not os.path.exists(SCRIPT_PATH):
+        raise HTTPException(status_code=404, detail="No annotated script to save. Generate a script first.")
+    book = _sanitize_name(request.name)
+    if not book:
+        raise HTTPException(status_code=400, detail="Invalid script name.")
+    books = _series_call(series_store.get, sid)["books"]
+    shutil.copy2(SCRIPT_PATH, os.path.join(SCRIPTS_DIR, f"{book}.json"))
+    if os.path.exists(VOICE_CONFIG_PATH):
+        shutil.copy2(VOICE_CONFIG_PATH, os.path.join(SCRIPTS_DIR, f"{book}.voice_config.json"))
+    if book not in books:
+        books = books + [book]
+    return _series_call(series_store.set_books, sid, books)
+
+
+@app.get("/api/series/{sid}/cast")
+async def series_cast(sid: str):
+    """Every character of the series, with lines per book and the series voice."""
+    return _series_call(series_store.cast, sid)
+
+
+@app.post("/api/series/{sid}/open_cast")
+async def series_open_cast(sid: str):
+    """Load the cast of the whole series into the Voices tab (the open book is set aside)."""
+    _refuse_while_busy()
+    result = _series_call(series_store.open_cast, sid)
+    logger.info(f"Series cast '{sid}' opened: {result['lines']} lines from {result['books']} books")
+    return {"status": "opened", **result}
+
+
+@app.post("/api/series/save_cast")
+async def series_save_cast():
+    """Store the voices of the open cast in the series and in each of its books."""
+    _refuse_while_busy()
+    result = _series_call(series_store.save_cast)
+    logger.info(f"Series '{result['series']}': {result['voices']} voices saved into {len(result['books'])} books")
+    return {"status": "saved", **result}
+
+
+@app.post("/api/series/close_cast")
+async def series_close_cast():
+    """Put back the book that was open before the series cast."""
+    _refuse_while_busy()
+    result = _series_call(series_store.close_cast)
+    logger.info(f"Series cast '{result['series']}' closed")
+    return {"status": "closed", **result}
+
+
+@app.post("/api/series/{sid}/load_book")
+async def series_load_book(sid: str, request: SeriesBookRequest):
+    """Make a book of the series the current script, with the voices of the series."""
+    _refuse_while_busy()
+    result = _series_call(series_store.load_book, sid, request.book)
+    logger.info(f"Book '{request.book}' of series '{sid}' loaded")
+    return {"status": "loaded", **result}
 
 ## ── Voice Designer ──────────────────────────────────────────────
 
@@ -1525,6 +1884,353 @@ async def clone_voices_delete(voice_id: str):
     logger.info(f"Clone voice deleted: {voice_id}")
     return {"status": "deleted", "voice_id": voice_id}
 
+## ── Chatterbox (alternative engine for clone voices) ──────────
+
+@app.get("/api/chatterbox/status")
+async def chatterbox_status():
+    """Is the Chatterbox environment installed, and is its worker running?"""
+    import chatterbox_backend
+    tts_cfg = {}
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                tts_cfg = json.load(f).get("tts", {})
+        except (OSError, ValueError):
+            pass
+    engine = project_manager.engine
+    worker = getattr(engine, "_chatterbox", None) if engine else None
+    running = bool(worker and worker.proc and worker.proc.poll() is None)
+    return {
+        "installed": chatterbox_backend.is_installed(tts_cfg),
+        "python": chatterbox_backend.python_path(tts_cfg),
+        "selected": tts_cfg.get("clone_engine", "qwen") == "chatterbox",
+        "running": running,
+        "device": worker.info.get("device") if running else None,
+        "languages": sorted(chatterbox_backend.LANGUAGE_CODES),
+    }
+
+
+## ── MiniMax (cloud voice cloning and voice design) ─────────────
+
+MINIMAX_DIR = os.path.join(DESIGNED_VOICES_DIR, "minimax")
+
+
+def _minimax_engine():
+    """The TTS engine (lazy: loads no model) with the saved MiniMax settings."""
+    engine = project_manager.get_engine()
+    if engine is None:
+        raise HTTPException(status_code=400, detail="Save the configuration in Setup first.")
+    return engine
+
+
+def _minimax_call(fn, *args, **kwargs):
+    import minimax_api
+    try:
+        return fn(*args, **kwargs)
+    except minimax_api.MiniMaxError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except requests.RequestException as e:
+        raise HTTPException(status_code=502, detail=f"Could not reach MiniMax: {e}")
+
+
+class MiniMaxDesignRequest(BaseModel):
+    prompt: str
+    preview_text: str
+    voice_id: Optional[str] = None
+
+
+@app.get("/api/minimax/options")
+async def minimax_options():
+    """Regions, clone models, upload purposes and audio formats supported by the MiniMax calls."""
+    import minimax_api
+    return {
+        "regions": minimax_api.REGIONS,
+        "clone_models": list(minimax_api.CLONE_MODELS),
+        "upload_purposes": list(minimax_api.UPLOAD_PURPOSES),
+        "audio_formats": list(minimax_api.AUDIO_FORMATS),
+    }
+
+
+@app.post("/api/minimax/voice_clone")
+async def minimax_voice_clone(
+    file: UploadFile = File(...),
+    voice_id: str = Form(...),
+    preview_text: str = Form(""),
+    prompt_file: Optional[UploadFile] = File(None),
+    prompt_text: str = Form(""),
+    noise_reduction: bool = Form(False),
+    volume_normalization: bool = Form(False),
+):
+    """Upload a recording (10 s - 5 min, mp3/m4a/wav) to MiniMax and clone it as voice_id.
+
+    An optional short sample (< 8 s) with its transcript (prompt_file + prompt_text)
+    improves similarity. With preview_text MiniMax also returns a demo (billed).
+    """
+    import minimax_api
+    engine = _minimax_engine()
+    _minimax_call(minimax_api.check_voice_id, voice_id)
+    tmp_dir = tempfile.mkdtemp(prefix="minimax_")
+    try:
+        paths = {}
+        for key, upload in (("file", file), ("prompt", prompt_file)):
+            if upload is None or not upload.filename:
+                continue
+            ext = os.path.splitext(upload.filename)[1].lower()
+            if ext.lstrip(".") not in minimax_api.AUDIO_FORMATS:
+                raise HTTPException(status_code=400, detail=f"Unsupported audio format '{ext}': use mp3, m4a or wav.")
+            paths[key] = os.path.join(tmp_dir, f"{key}{ext}")
+            async with aiofiles.open(paths[key], "wb") as out:
+                await out.write(await upload.read())
+        file_id = await asyncio.to_thread(_minimax_call, engine.minimax_upload_audio, paths["file"], "voice_clone")
+        prompt_id = None
+        if "prompt" in paths:
+            prompt_id = await asyncio.to_thread(_minimax_call, engine.minimax_upload_audio, paths["prompt"], "prompt_audio")
+        result = await asyncio.to_thread(
+            _minimax_call, engine.minimax_clone_voice, file_id, voice_id,
+            preview_text=preview_text, prompt_file_id=prompt_id, prompt_text=prompt_text,
+            noise_reduction=noise_reduction, volume_normalization=volume_normalization)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    logger.info(f"MiniMax voice cloned: {voice_id}")
+    return {"status": "cloned", "file_id": file_id, **result}
+
+
+@app.post("/api/minimax/voice_design")
+async def minimax_voice_design(request: MiniMaxDesignRequest):
+    """Create a MiniMax voice from a description; the preview is saved under designed_voices/minimax/."""
+    engine = _minimax_engine()
+    result = await asyncio.to_thread(_minimax_call, engine.minimax_voice_design,
+                                     request.prompt, request.preview_text, request.voice_id)
+    preview_url = ""
+    if result["trial_audio"] and result["voice_id"]:
+        os.makedirs(MINIMAX_DIR, exist_ok=True)
+        name = re.sub(r"[^\w\-]", "_", result["voice_id"]) + ".mp3"
+        with open(os.path.join(MINIMAX_DIR, name), "wb") as f:
+            f.write(result["trial_audio"])
+        preview_url = f"/designed_voices/minimax/{name}"
+    logger.info(f"MiniMax voice designed: {result['voice_id']}")
+    return {"status": "designed", "voice_id": result["voice_id"], "preview_url": preview_url}
+
+
+## ── Voice actors (folder voice_actors/) ─────────────────────────
+
+# Voice folder names start with a category word: Narrator, Woman1, Man2, Girl1, Boy1
+# (or the same words in another supported language, see languages.py).
+_REF_AUDIO_NAMES = ("ref.wav", "ref.mp3", "ref.flac", "ref.ogg")
+
+
+def _actor_voice_category(name: str) -> str:
+    return languages.voice_category(name)
+
+
+def _actor_voice_dir(actor: str, voice: str) -> str:
+    """Absolute folder of one actor's voice; refuses names that leave the voice actors folder."""
+    path = os.path.realpath(os.path.join(VOICE_ACTORS_DIR, actor, voice))
+    root = os.path.realpath(VOICE_ACTORS_DIR)
+    if not actor or not voice or os.path.dirname(os.path.dirname(path)) != root:
+        raise HTTPException(status_code=400, detail="Invalid voice actor or voice")
+    if not os.path.isdir(path):
+        raise HTTPException(status_code=404, detail="Voice not found")
+    return path
+
+
+@app.get("/api/voice_actors")
+async def voice_actors_list():
+    """List the voice actors and the voices each one has."""
+    return _scan_voice_actors()
+
+
+def _scan_voice_actors():
+    actors = []
+    if not os.path.isdir(VOICE_ACTORS_DIR):
+        return actors
+    for actor in sorted(os.listdir(VOICE_ACTORS_DIR), key=str.lower):
+        actor_dir = os.path.join(VOICE_ACTORS_DIR, actor)
+        if not os.path.isdir(actor_dir) or actor.startswith("."):
+            continue
+        voices = []
+        for voice in sorted(os.listdir(actor_dir), key=str.lower):
+            voice_dir = os.path.join(actor_dir, voice)
+            if not os.path.isdir(voice_dir) or voice.startswith("."):
+                continue
+            audio = next((n for n in _REF_AUDIO_NAMES if os.path.isfile(os.path.join(voice_dir, n))), None)
+            ref_text = ""
+            txt_path = os.path.join(voice_dir, "ref.txt")
+            if os.path.isfile(txt_path):
+                with open(txt_path, "r", encoding="utf-8-sig") as f:
+                    ref_text = f.read().strip()
+            voices.append({
+                "name": voice,
+                "category": _actor_voice_category(voice),
+                "ref_audio": f"{VOICE_ACTORS_NAME}/{actor}/{voice}/{audio}" if audio else None,
+                "ref_text": ref_text,
+            })
+        actors.append({"name": actor, "voices": voices})
+    return actors
+
+
+@app.post("/api/voice_actors/ref_text")
+async def voice_actors_save_ref_text(request: ActorRefTextRequest):
+    """Save the transcript of a voice's reference audio as ref.txt next to it."""
+    voice_dir = _actor_voice_dir(request.actor, request.voice)
+    text = (request.text or "").strip()
+    txt_path = os.path.join(voice_dir, "ref.txt")
+    if text:
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+    elif os.path.exists(txt_path):
+        os.remove(txt_path)
+
+    # Characters using this voice pick up the new transcript right away.
+    if os.path.exists(VOICE_CONFIG_PATH):
+        with open(VOICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            try:
+                voice_config = json.load(f)
+            except (json.JSONDecodeError, ValueError):
+                voice_config = {}
+        changed = False
+        for entry in voice_config.values():
+            if entry.get("actor") == request.actor and entry.get("actor_voice") == request.voice:
+                entry["ref_text"] = text
+                changed = True
+        if changed:
+            atomic_json_write(voice_config, VOICE_CONFIG_PATH)
+    return {"status": "saved", "ref_text": text}
+
+## ── Automatic casting of a voice actor (LLM + script lines) ─────
+
+def _run_voice_assign(actor: str, reanalyze: bool):
+    import voice_assign
+    from openai import OpenAI
+    from utils import apply_llm_thinking
+
+    state = process_state["voice_assign"]
+
+    def log(msg):
+        state["logs"].append(msg)
+        logger.info(f"[voice_assign] {msg}")
+
+    try:
+        actor_entry = next((a for a in _scan_voice_actors() if a["name"] == actor), None)
+        if not actor_entry:
+            raise RuntimeError(f"Voice actor '{actor}' not found in {VOICE_ACTORS_NAME}/")
+        usable = [v for v in actor_entry["voices"] if v.get("ref_audio")]
+        if not usable:
+            raise RuntimeError(f"'{actor}' has no voices with a ref.wav")
+        if not os.path.exists(SCRIPT_PATH):
+            raise RuntimeError("No script: generate it first")
+        with open(SCRIPT_PATH, "r", encoding="utf-8") as f:
+            script = json.load(f)
+        voice_config = {}
+        if os.path.exists(VOICE_CONFIG_PATH):
+            with open(VOICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+                try:
+                    voice_config = json.load(f)
+                except (json.JSONDecodeError, ValueError):
+                    voice_config = {}
+
+        stats = voice_assign.script_stats(script)
+        characters = [n for n in stats if n.upper() not in voice_assign.NARRATOR_LABELS]
+        log(f"{len(characters)} characters in the script, voices of {actor}: "
+            + ", ".join(v["name"] for v in usable))
+
+        cache = {} if reanalyze else voice_assign.load_cache(ROOT_DIR)
+        todo = [n for n in sorted(characters, key=lambda n: -stats[n]["lines"]) if n not in cache]
+        ask_narrator = "__narrator__" not in cache
+        if todo or ask_narrator:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                config = json.load(f)
+            llm_cfg = config.get("llm", {})
+            client = apply_llm_thinking(
+                OpenAI(base_url=llm_cfg.get("base_url", "http://localhost:11434/v1"),
+                       api_key=llm_cfg.get("api_key", "local"), timeout=300),
+                bool(config.get("generation", {}).get("llm_thinking", False)))
+            model_name = llm_cfg.get("model_name", "")
+            language = languages.book_language(config)
+            if ask_narrator:
+                cache["__narrator__"] = {
+                    "name": voice_assign.find_first_person_narrator(script, stats, client, model_name, log,
+                                                                    language=language),
+                    "source": "llm"}
+            if todo:
+                log(f"Asking the LLM about {len(todo)} characters (the others were analyzed already)")
+                fresh = voice_assign.analyze_characters(
+                    script, stats, todo, client, model_name, log, cancel=lambda: state["cancel"],
+                    language=language)
+                if state["cancel"]:
+                    log("Cancelled")
+                    return
+                cache.update(fresh)
+            voice_assign.save_cache(ROOT_DIR, {k: v for k, v in cache.items() if v.get("source") == "llm"})
+        else:
+            log("Every character was analyzed already: using the saved analysis")
+
+        narrator_name = (cache.get("__narrator__") or {}).get("name")
+        analysis = {k: dict(v) for k, v in cache.items() if k in stats}
+        if narrator_name in analysis:
+            analysis[narrator_name]["narrator_self"] = True
+        user_aliases = {n: (voice_config.get(n) or {}).get("alias_of") for n in characters}
+        proposal = voice_assign.build_proposal(
+            script, analysis, actor, actor_entry["voices"],
+            {k: v for k, v in user_aliases.items() if v}, voice_config)
+        state["result"] = proposal
+        log("Proposal ready: check it and press Apply")
+    except Exception as e:
+        logger.exception("voice_assign failed")
+        state["error"] = str(e)
+        log(f"Error: {e}")
+    finally:
+        state["running"] = False
+
+
+@app.post("/api/voice_actors/auto_assign")
+async def voice_actors_auto_assign(request: AutoAssignRequest):
+    """Start the LLM analysis and build a voice proposal for every character."""
+    state = process_state["voice_assign"]
+    if state["running"]:
+        raise HTTPException(status_code=400, detail="Voice assignment already running")
+    state.update({"running": True, "logs": [], "cancel": False, "result": None, "error": None})
+    threading.Thread(target=_run_voice_assign, args=(request.actor, request.reanalyze), daemon=True).start()
+    return {"status": "started"}
+
+
+@app.post("/api/voice_actors/cancel_assign")
+async def voice_actors_cancel_assign():
+    process_state["voice_assign"]["cancel"] = True
+    return {"status": "cancelling"}
+
+
+@app.post("/api/voice_actors/apply_assignment")
+async def voice_actors_apply_assignment(request: ApplyAssignmentRequest):
+    """Write the chosen actor voices into voice_config.json."""
+    actor_entry = next((a for a in _scan_voice_actors() if a["name"] == request.actor), None)
+    if not actor_entry:
+        raise HTTPException(status_code=404, detail="Voice actor not found")
+    voices = {v["name"]: v for v in actor_entry["voices"] if v.get("ref_audio")}
+    voice_config = {}
+    if os.path.exists(VOICE_CONFIG_PATH):
+        with open(VOICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            try:
+                voice_config = json.load(f)
+            except (json.JSONDecodeError, ValueError):
+                voice_config = {}
+    names = {a.name for a in request.assignments}
+    applied = 0
+    for a in request.assignments:
+        v = voices.get(a.voice)
+        if not v:
+            raise HTTPException(status_code=400, detail=f"Voice '{a.voice}' not found for {request.actor}")
+        alias = a.alias_of if a.alias_of and a.alias_of != a.name and a.alias_of in names else None
+        voice_config[a.name] = VoiceConfigItem(
+            type="clone", actor=request.actor, actor_voice=v["name"],
+            ref_audio=v["ref_audio"], ref_text=v.get("ref_text") or "",
+            seed="-1", alias_of=alias,
+        ).model_dump()
+        applied += 1
+    atomic_json_write(voice_config, VOICE_CONFIG_PATH)
+    logger.info(f"Voice assignment applied: {applied} characters -> {request.actor}")
+    return {"status": "applied", "count": applied}
+
 ## ── LoRA Training ──────────────────────────────────────────────
 
 LORA_MODELS_MANIFEST = os.path.join(LORA_MODELS_DIR, "manifest.json")
@@ -1568,8 +2274,12 @@ async def lora_upload_dataset(file: UploadFile = File(...)):
             await out_file.write(content)
 
         os.makedirs(dataset_dir, exist_ok=True)
-        with zipfile.ZipFile(tmp_path, "r") as zf:
-            zf.extractall(dataset_dir)
+        try:
+            with zipfile.ZipFile(tmp_path, "r") as zf:
+                safe_extract_zip(zf, dataset_dir)
+        except (ValueError, zipfile.BadZipFile) as e:
+            shutil.rmtree(dataset_dir, ignore_errors=True)
+            raise HTTPException(status_code=400, detail=f"Invalid dataset ZIP: {e}")
 
         # Check for metadata.jsonl (may be inside a subdirectory)
         metadata_path = os.path.join(dataset_dir, "metadata.jsonl")

@@ -9,8 +9,12 @@ import tempfile
 from openai import OpenAI
 
 from tts import TTSEngine, sanitize_filename
-from utils import atomic_json_write as _atomic_json_write
-from persona_prompts import PERSONA_SYSTEM_PROMPT, PERSONA_USER_PROMPT, PERSONA_ADVANCED_PROMPT
+from utils import atomic_json_write as _atomic_json_write, apply_llm_thinking
+import languages
+import prompt_library
+
+# Book language name for the built-in prompts ("Italian", "French"...): set in main().
+BOOK_LANGUAGE = languages.language_name("")
 
 
 def extract_json_object(text):
@@ -179,9 +183,9 @@ def _resolve_aliases_batch(client, model_name, speakers_info, existing_names):
         samples = "\n".join(f"  - {line}" for line in info["sample_lines"][:3])
         context = "\n".join(f"  - {line}" for line in info["narrator_context"][:2])
         prompt_items.append(
-            f"Speaker label: '{speaker}'\n"
-            f"Nearby narrator context:\n{context or '  (None)'}\n"
-            f"Sample spoken lines:\n{samples or '  (None)'}"
+            f"Character label: '{speaker}'\n"
+            f"Nearby narrator context:\n{context or '  (none)'}\n"
+            f"Sample lines:\n{samples or '  (none)'}"
         )
 
     formatted_speakers = "\n\n---\n\n".join(prompt_items)
@@ -189,36 +193,36 @@ def _resolve_aliases_batch(client, model_name, speakers_info, existing_names):
 
     prompt = (
         "You are an expert audiobook production assistant specializing in character identification.\n"
-        "Below is a list of speaker labels found in a script, along with their sample lines and surrounding narrator context.\n\n"
-        "Your task is to analyze these speakers globally and identify which labels represent the same character (aliases/variants) "
-        "and which are truly distinct characters. Group them under a single canonical name (preferably the most complete or common name).\n\n"
+        f"Below are the character labels found in a script written in {BOOK_LANGUAGE}, with some of their lines and the narrator context.\n\n"
+        "Your task is to analyze them all together and work out which labels refer to the same character (aliases/variants) "
+        "and which are truly different characters. Group them under one canonical name (preferably the fullest or most used name).\n\n"
         "Rules:\n"
-        "1. Identify duplicates, minor spelling variations, honorific variations (e.g., 'Mr. Darcy' and 'Darcy'), and nickname vs full name relationships.\n"
-        "2. For each input speaker label, specify its resolved canonical name.\n"
-        "3. If a speaker is unique and has no other aliases, its canonical name should just be itself.\n"
-        "4. You can also map a speaker label to one of the existing configured characters listed below if it is a match.\n\n"
-        f"Existing configured characters:\n{candidates}\n\n"
-        "Return ONLY one JSON object where keys are the original input speaker labels, and values are their resolved canonical names.\n"
-        "Example shape:\n"
+        "1. Find duplicates, small spelling differences, titles and forms of address (e.g. 'Dr. Watson' and 'Watson', 'Mr. Holmes' and 'Holmes', 'Aunt Polly' and 'Polly') and nicknames versus the full name.\n"
+        "2. For every input label give its canonical name.\n"
+        "3. If a character is unique and has no aliases, its canonical name is the label itself.\n"
+        "4. You may also link a label to one of the already configured characters listed below, if it matches.\n\n"
+        f"Already configured characters:\n{candidates}\n\n"
+        "Return ONLY a JSON object whose keys are the original labels and whose values are their canonical names.\n"
+        "Format example:\n"
         "{\n"
-        "  \"DARCY\": \"MR. DARCY\",\n"
-        "  \"ELIZABETH BENNET\": \"ELIZABETH BENNET\",\n"
-        "  \"LIZZY\": \"ELIZABETH BENNET\"\n"
+        "  \"JOHN\": \"JOHN WATSON\",\n"
+        "  \"JOHN WATSON\": \"JOHN WATSON\",\n"
+        "  \"HOLMES\": \"SHERLOCK HOLMES\"\n"
         "}\n\n"
-        f"Speakers to analyze:\n\n{formatted_speakers}"
+        f"Characters to analyze:\n\n{formatted_speakers}"
     )
 
     try:
         response = client.chat.completions.create(
             model=model_name,
             messages=[
-                {"role": "system", "content": "You are a precise casting director. You output ONLY valid JSON."},
+                {"role": "system", "content": "You are a precise casting director. Answer ONLY with valid JSON."},
                 {"role": "user", "content": prompt}
             ],
             temperature=0.1,
             max_tokens=max(1500, len(speakers_info) * 80),
         )
-        result = extract_json_object(response.choices[0].message.content.strip())
+        result = extract_json_object((response.choices[0].message.content or "").strip())
         if isinstance(result, dict):
             # Normalize keys and values to match exact input names casing
             resolved = {}
@@ -361,12 +365,13 @@ def _build_batch_discovery_prompt(batch_start, batch, allowed_speakers):
     allowed = "\n".join(f"- {name}" for name in allowed_speakers) if allowed_speakers else "(none)"
     batch_text = "\n".join(lines)
     return (
-        "You are building character reference files for an audiobook voice generator.\n"
-        "Read this batch of script entries and do only two things:\n"
-        "1. discover which characters/speakers are present from the allowed labels;\n"
-        "2. describe observed character features, personality, and voice-relevant clues.\n\n"
-        "The ONLY valid character keys are listed below. Do not invent new names.\n"
-        "Return ONLY one JSON object where each key is EXACTLY one of the allowed labels:\n"
+        f"You are building character reference sheets for an audiobook voice generator. The book is written in {BOOK_LANGUAGE}.\n"
+        "Read this batch of script lines and do only two things:\n"
+        "1. find which characters among the allowed labels appear;\n"
+        "2. describe the features, personality and voice clues the text shows.\n\n"
+        "The ONLY valid keys are the labels listed below. Do not invent new names.\n"
+        f"Copy 'sample_lines' and 'quote' from the text, in {BOOK_LANGUAGE}; write the other fields in English.\n"
+        "Return ONLY a JSON object in which every key is EXACTLY one of the allowed labels:\n"
         "{\n"
         "  \"SPEAKER_LABEL\": {\n"
         "    \"aliases\": [\"optional alternate names\"],\n"
@@ -378,8 +383,8 @@ def _build_batch_discovery_prompt(batch_start, batch, allowed_speakers):
         "    \"sample_lines\": [\"good spoken sample lines for this character\"]\n"
         "  }\n"
         "}\n\n"
-        f"Allowed speaker labels:\n{allowed}\n\n"
-        f"Script batch:\n{batch_text}"
+        f"Allowed labels:\n{allowed}\n\n"
+        f"Script lines:\n{batch_text}"
     )
 
 
@@ -421,12 +426,12 @@ def _compile_character_prompt(character_ref, prompt_template=None):
     if prompt_template:
         return prompt_template.format(character_ref=_json_preview(compact))
     return (
-        "You are compiling an audiobook character reference into a final TTS voice persona.\n"
-        "Use only supported observations. The final description should be practical for voice design.\n"
-        "Return ONLY one JSON object with keys:\n"
-        "- description: 2-4 sentences covering apparent age/gender if inferable, timbre, accent/dialect, pace, emotional baseline, personality, and delivery guidance.\n"
-        "- ref_text: 1-2 representative spoken sentences from the character, or the best available sample line.\n\n"
-        f"Character reference:\n{_json_preview(compact)}"
+        f"You are turning the reference sheet of a character from an audiobook in {BOOK_LANGUAGE} into the final voice description for TTS.\n"
+        "Use only observations supported by the text. The final description must be useful to create the voice.\n"
+        "Return ONLY a JSON object with these keys:\n"
+        f"- description: 2-4 sentences WRITTEN IN ENGLISH on apparent age and gender if they can be inferred, timbre, accent/dialect (if not stated: \"native {BOOK_LANGUAGE} speaker\"), pace, baseline emotional tone, personality and way of speaking.\n"
+        f"- ref_text: 1-2 representative sentences IN {BOOK_LANGUAGE.upper()} spoken by the character, or the best available line.\n\n"
+        f"Character sheet:\n{_json_preview(compact)}"
     )
 
 
@@ -544,7 +549,7 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
                 temperature=0.2,
                 max_tokens=4000,
             )
-            raw_content = response.choices[0].message.content.strip()
+            raw_content = (response.choices[0].message.content or "").strip()
             parsed = extract_json_object(raw_content)
             characters = []
             if isinstance(parsed, dict):
@@ -598,7 +603,7 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
                 temperature=0.25,
                 max_tokens=600,
             )
-            parsed = extract_json_object(response.choices[0].message.content.strip())
+            parsed = extract_json_object((response.choices[0].message.content or "").strip())
             if parsed:
                 description = str(parsed.get("description", "") or "").strip()
                 ref_text = str(parsed.get("ref_text", "") or "").strip()
@@ -677,13 +682,16 @@ def main():
     api_key = llm_cfg.get("api_key", "local")
     model_name = llm_cfg.get("model_name", "richardyoung/qwen3-14b-abliterated:Q8_0")
 
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    llm_thinking = bool(config.get("generation", {}).get("llm_thinking", False))
+    client = apply_llm_thinking(OpenAI(base_url=base_url, api_key=api_key), llm_thinking)
+    print(f"LLM thinking: {'on' if llm_thinking else 'off'}")
 
-    # Load persona prompts from config, fall back to defaults
-    prompts_cfg = config.get("prompts", {})
-    persona_system = prompts_cfg.get("persona_system_prompt") or PERSONA_SYSTEM_PROMPT
-    persona_user = prompts_cfg.get("persona_user_prompt") or PERSONA_USER_PROMPT
-    persona_advanced = prompts_cfg.get("persona_advanced_prompt") or PERSONA_ADVANCED_PROMPT
+    # The user's own persona prompts, or the defaults of the book language
+    global BOOK_LANGUAGE
+    BOOK_LANGUAGE = languages.language_name(languages.book_language(config))
+    persona_system = prompt_library.resolve(config, "persona_system_prompt")
+    persona_user = prompt_library.resolve(config, "persona_user_prompt")
+    persona_advanced = prompt_library.resolve(config, "persona_advanced_prompt")
 
     # Load existing voice_config (preserve other fields)
     voice_config = {}
@@ -707,6 +715,11 @@ def main():
     if args.speakers.strip():
         allow = {s.strip() for s in args.speakers.split(",") if s.strip()}
         selected_speakers = [s for s in selected_speakers if s in allow]
+    # Characters already voiced by a voice actor (folder Voci/) keep that voice.
+    with_actor = [s for s in selected_speakers if (voice_config.get(s) or {}).get("actor")]
+    if with_actor:
+        print(f"Skipping {len(with_actor)} speakers with a voice actor assigned: {', '.join(with_actor)}")
+        selected_speakers = [s for s in selected_speakers if s not in with_actor]
 
     if not selected_speakers:
         print("No speakers to process.")
@@ -840,7 +853,7 @@ def main():
                 max_tokens=400,
             )
 
-            text = response.choices[0].message.content.strip()
+            text = (response.choices[0].message.content or "").strip()
             parsed = extract_json_object(text)
             description = ""
             ref_text = ""

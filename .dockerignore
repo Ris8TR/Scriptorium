@@ -1,4 +1,5 @@
 app/env/
+app/env_chatterbox/
 app/uploads/
 app/config.json
 app/flash-attention/
@@ -28,9 +29,6 @@ ENVIRONMENT
 .git
 .github
 *.md
-!default_prompts.txt
-!review_prompts.txt
-alexandria_colab.ipynb
 install.js
 start.js
 reset.js
@@ -40,3 +38,10 @@ pinokio.json
 torch.js
 icon.png
 lora.md
+
+# Windows launchers and local data that must not reach the image
+*.bat
+voice_actors/
+Voci/
+script_progress.json
+voice_assign_cache.json

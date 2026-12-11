@@ -3,11 +3,13 @@ node_modules
 venv
 env
 app/env/
+app/env_chatterbox/
 .env
 .*
 !.github/
 !.gitignore
 !.dockerignore
+!.gitattributes
 ~*
 /logs/
 /cache/
@@ -79,3 +81,23 @@ preparer_output/
 # Docker persistent data
 data/
 
+
+# Incremental script generation state
+script_progress.json
+
+# Voice actors (reference recordings of real people: never publish them)
+Voci/
+voice_actors/
+voice_assign_cache.json
+
+# Local experiments, listening tests and manual backups
+backup_*/
+prove_*/
+listening_tests/
+*.m4b
+*.mp3
+*.wav
+!app/static/**/*.wav
+
+# Book series (shared voices of several scripts)
+series/

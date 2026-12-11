@@ -1,0 +1,10 @@
+# Everything Alexandria needs to run, in one file:
+#   pip install -r requirements.txt
+#
+# PyTorch is not listed: install the build for your GPU first (see README,
+# Installation), otherwise pip installs the CPU-only build from PyPI.
+#
+# app/requirements.txt keeps the pinned app dependencies (the Pinokio
+# installer reads it); qwen-tts is the Qwen3-TTS engine.
+-r app/requirements.txt
+qwen-tts==0.1.1

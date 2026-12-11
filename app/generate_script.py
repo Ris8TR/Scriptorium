@@ -3,8 +3,22 @@ import sys
 import json
 import re
 import argparse
+import signal
+import time
 from openai import OpenAI
-from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT
+import languages
+import prompt_library
+import script_progress as sp
+from utils import apply_llm_thinking, reasoning_text, msg, msg_text
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+PROGRESS_PATH = sp.progress_path(ROOT_DIR)
+
+# Stop the run (keeping everything generated so far) after this many chunks in
+# a row fail because the LLM API cannot be reached.
+MAX_CONSECUTIVE_API_FAILURES = 3
+# Wait before retrying a chunk after an API error (seconds, per attempt).
+API_RETRY_DELAYS = (3, 10)
 
 # Cap for single-speaker mode: entries at this size pass through
 # group_into_chunks (MAX_CHUNK_CHARS=500) as-is without further splitting.
@@ -230,20 +244,75 @@ def split_into_chunks(text, max_size=3000):
 
     return chunks
 
-def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_entries=None, max_retries=2, system_prompt=None, user_prompt_template=None, max_tokens=4096, temperature=0.6, top_p=0.8, top_k=0, min_p=0, presence_penalty=0.0, banned_tokens=None):
-    """Process a text chunk and return JSON script entries"""
-    # Use provided prompts or fall back to defaults
-    sys_prompt = system_prompt or DEFAULT_SYSTEM_PROMPT
-    usr_template = user_prompt_template or DEFAULT_USER_PROMPT
+# Labels that never name a character: first-person stand-ins and generic roles.
+UNNAMED_SPEAKERS = frozenset(languages.PLACEHOLDER_SPEAKERS) | {
+    "ME", "IO", "I", "MYSELF", "MOI", "JE", "YO", "ICH", "NARRATORE", "NARRATEUR", "NARRADOR",
+    "ERZÄHLER", "UNKNOWN", "SCONOSCIUTO", "INCONNU", "DESCONOCIDO", "UNBEKANNT", "?",
+}
+
+
+def sanitize_speakers(entries, book_text_lower):
+    """Give to NARRATOR the lines whose speaker is not a real character of the book.
+
+    A label is replaced when it is a generic or first-person stand-in ("ME",
+    "PROTAGONIST"...) or when none of the words of the name appear anywhere in
+    the book: the LLM made it up or copied it from the prompt examples (MARCO).
+    Better a line read by the narrator than a line with the wrong voice.
+    Returns {replaced label: number of lines}.
+    """
+    replaced = {}
+    verdicts = {}
+    for e in entries:
+        name = str(e.get("speaker", "")).strip()
+        if not name or name.upper() == "NARRATOR":
+            continue
+        if name not in verdicts:
+            upper = name.upper()
+            if upper in UNNAMED_SPEAKERS:
+                verdicts[name] = False
+            else:
+                words = [w for w in re.findall(r"[^\W\d_]{3,}", name.lower())
+                         if w not in languages.NAME_STOPWORDS]
+                verdicts[name] = not words or any(
+                    re.search(r"\b" + re.escape(w) + r"\b", book_text_lower) for w in words)
+        if not verdicts[name]:
+            replaced[name] = replaced.get(name, 0) + 1
+            e["speaker"] = "NARRATOR"
+            e["instruct"] = "Neutral, even narration."
+    return replaced
+
+
+def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_entries=None, max_retries=2, system_prompt=None, user_prompt_template=None, max_tokens=4096, temperature=0.6, top_p=0.8, top_k=0, min_p=0, presence_penalty=0.0, banned_tokens=None, info=None, claude=None, language=None):
+    """Process a text chunk and return JSON script entries.
+
+    If ``info`` is a dict it is filled with details about the outcome:
+    error (message), error_type ("api" | "parse"), finish_reason, salvaged.
+
+    With ``claude`` (dict with "client" and "cfg", see claude_backend) the
+    chunk goes to the Claude API instead of the OpenAI-compatible ``client``.
+
+    ``language`` is the book language: it picks the default prompts and the
+    language of the context labels added before the chunk.
+    """
+    if info is None:
+        info = {}
+    # Use provided prompts or fall back to the defaults of the book language
+    if not system_prompt or not user_prompt_template:
+        default_sys, default_usr = prompt_library.load("default_prompts.txt", language)
+        system_prompt = system_prompt or default_sys
+        user_prompt_template = user_prompt_template or default_usr
+    sys_prompt = system_prompt
+    usr_template = user_prompt_template
+    labels = languages.labels(language, "context")
 
     context_parts = []
 
     if chunk_num == 1:
-        context_parts.append("(Beginning of text)")
+        context_parts.append(labels["start"])
     elif chunk_num == total_chunks:
-        context_parts.append("(End of text)")
+        context_parts.append(labels["end"])
     else:
-        context_parts.append(f"(Part {chunk_num} of {total_chunks})")
+        context_parts.append(labels["part"].format(n=chunk_num, total=total_chunks))
 
     if previous_entries and len(previous_entries) > 0:
         # Build character roster for name consistency across chunks
@@ -252,11 +321,11 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
             if entry.get("speaker", "") and entry.get("speaker", "") != "NARRATOR"
         ))
         if characters_seen:
-            context_parts.append(f"Characters in this book: {', '.join(characters_seen)}")
+            context_parts.append(labels["characters"].format(names=', '.join(characters_seen)))
 
         # Include last few entries so the model can maintain style and tone continuity
         tail = previous_entries[-3:]
-        context_parts.append("\nPrevious section ended with:")
+        context_parts.append(labels["previous"])
         for entry in tail:
             context_parts.append(json.dumps(entry, ensure_ascii=False))
 
@@ -265,29 +334,47 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
 
     for attempt in range(max_retries + 1):
         try:
-            response = client.chat.completions.create(
-                model=model_name,
-                messages=[
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=temperature,
-                top_p=top_p,
-                presence_penalty=presence_penalty,
-                max_tokens=max_tokens,
-                extra_body={
-                    k: v for k, v in {
-                        "top_k": top_k if top_k else None,
-                        "min_p": min_p if min_p else None,
-                        "banned_tokens": banned_tokens if banned_tokens else None,
-                    }.items() if v is not None
-                }
-            )
+            refusal = ""
+            if claude is not None:
+                import claude_backend
+                res = claude_backend.generate_chunk(claude["client"], claude["cfg"], sys_prompt, user_prompt)
+                text = res["text"].strip()
+                reasoning = ""
+                finish_reason = res["finish_reason"]
+                refusal = res["refusal"]
+                usage_str = res["usage"]
+                if res["cost"] is not None:
+                    claude["spent"] = claude.get("spent", 0.0) + res["cost"]
+                    usage_str += f" | cost ${res['cost']:.4f} (run total ${claude['spent']:.2f})"
+                if res["model"] != claude["cfg"]["model"]:
+                    usage_str += f" | answered by {res['model']}"
+            else:
+                response = client.chat.completions.create(
+                    model=model_name,
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ],
+                    temperature=temperature,
+                    top_p=top_p,
+                    presence_penalty=presence_penalty,
+                    max_tokens=max_tokens,
+                    extra_body={
+                        k: v for k, v in {
+                            "top_k": top_k if top_k else None,
+                            "min_p": min_p if min_p else None,
+                            "banned_tokens": banned_tokens if banned_tokens else None,
+                        }.items() if v is not None
+                    }
+                )
 
-            choice = response.choices[0]
-            text = choice.message.content.strip()
-            finish_reason = choice.finish_reason
-            usage = getattr(response, 'usage', None)
+                choice = response.choices[0]
+                text = (choice.message.content or "").strip()
+                reasoning = reasoning_text(choice.message)
+                finish_reason = choice.finish_reason
+                usage = getattr(response, 'usage', None)
+                usage_str = (f"prompt={getattr(usage, 'prompt_tokens', '?')} "
+                             f"completion={getattr(usage, 'completion_tokens', '?')}") if usage else ""
 
             # Log raw response for debugging
             log_dir = os.path.join(os.path.dirname(__file__), "..", "logs")
@@ -296,23 +383,41 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
             with open(log_path, "a", encoding="utf-8") as lf:
                 lf.write(f"\n{'='*80}\n")
                 lf.write(f"CHUNK {chunk_num}/{total_chunks} | attempt {attempt + 1} | finish_reason={finish_reason}\n")
-                if usage:
-                    lf.write(f"tokens: prompt={getattr(usage, 'prompt_tokens', '?')} completion={getattr(usage, 'completion_tokens', '?')}\n")
+                if usage_str:
+                    lf.write(f"tokens: {usage_str}\n")
+                if reasoning:
+                    lf.write(f"hidden reasoning: {len(reasoning)} characters\n")
                 lf.write(f"{'─'*80}\n")
                 lf.write(text)
                 lf.write(f"\n{'='*80}\n")
 
+            info["finish_reason"] = finish_reason
             print(f"  finish_reason={finish_reason}", end="")
-            if usage:
-                print(f" | tokens: prompt={getattr(usage, 'prompt_tokens', '?')} completion={getattr(usage, 'completion_tokens', '?')}", end="")
+            if usage_str:
+                print(f" | tokens: {usage_str}", end="")
             print()
 
+            if finish_reason == "refusal":
+                # Fallback models already ran server-side: retrying would only repeat the refusal.
+                print(f"  Claude refused chunk {chunk_num}: {refusal}")
+                info["error"] = msg("Claude refused the chunk (category: {category})", category=refusal)
+                info["error_type"] = "parse"
+                return []
+
             if finish_reason == "length":
-                print(f"  WARNING: Response was truncated (hit max_tokens={max_tokens}). Consider increasing max_tokens.")
+                if reasoning and not text:
+                    print(f"  WARNING: the model spent all {max_tokens} tokens reasoning without answering. Turn off LLM thinking in Setup.")
+                else:
+                    print(f"  WARNING: response truncated (max_tokens={max_tokens} reached). Consider raising 'Max tokens'.")
 
         except Exception as e:
-            print(f"Error calling LLM API (attempt {attempt + 1}): {e}")
+            print(f"LLM call failed (attempt {attempt + 1}): {e}")
+            info["error"] = msg("LLM connection error: {error}", error=str(e))
+            info["error_type"] = "api"
             if attempt < max_retries:
+                delay = API_RETRY_DELAYS[min(attempt, len(API_RETRY_DELAYS) - 1)]
+                print(f"  Retrying in {delay} seconds...")
+                time.sleep(delay)
                 continue
             return []
 
@@ -320,7 +425,9 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
         json_text = clean_json_string(text)
 
         if not json_text:
-            print(f"Warning: Could not find JSON array in chunk {chunk_num} response (attempt {attempt + 1})")
+            print(f"Warning: no JSON array in the response for chunk {chunk_num} (attempt {attempt + 1})")
+            info["error"] = msg("The LLM response contains no JSON")
+            info["error_type"] = "parse"
             if attempt < max_retries:
                 print("Retrying...")
                 continue
@@ -332,20 +439,27 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
 
         if entries and len(entries) > 0:
             if attempt > 0:
-                print(f"  Succeeded on retry {attempt + 1}")
+                print(f"  Succeeded on attempt {attempt + 1}")
+            info.pop("error", None)
+            info.pop("error_type", None)
             return entries
 
         # If repair failed, show warning
-        print(f"Warning: Could not parse chunk {chunk_num} response as JSON (attempt {attempt + 1})")
+        print(f"Warning: could not parse the response for chunk {chunk_num} as JSON (attempt {attempt + 1})")
         print(f"JSON preview: {json_text[:300]}...")
+        info["error"] = msg("Invalid JSON in the LLM response")
+        info["error_type"] = "parse"
 
         if attempt < max_retries:
-            print("Retrying with lower temperature...")
+            print("Retrying...")
 
         # Last resort: extract individual valid entries with regex
         salvaged_entries = salvage_json_entries(json_text)
         if salvaged_entries:
-            print(f"Regex-salvaged {len(salvaged_entries)} entries from malformed response")
+            print(f"Salvaged {len(salvaged_entries)} entries from the invalid response")
+            info["salvaged"] = True
+            info.pop("error", None)
+            info.pop("error_type", None)
             return salvaged_entries
 
     return []
@@ -359,12 +473,12 @@ def _write_script_output(all_entries):
     chunks_path = os.path.join("..", "chunks.json")
     if os.path.exists(chunks_path):
         os.remove(chunks_path)
-        print("Cleared old chunks.json")
+        print("Removed the old chunks.json (the audio editor will start from the new script)")
 
     speakers = set(entry.get("speaker") or entry.get("type") or "UNKNOWN" for entry in all_entries)
-    print(f"\nGenerated {len(all_entries)} script entries")
+    print(f"\nGenerated {len(all_entries)} entries")
     print(f"Speakers found: {', '.join(sorted(speakers))}")
-    print(f"Output saved to: {output_path}")
+    print(f"Script saved to: {output_path}")
 
 
 def run_single_speaker(book_content, speaker_name, instruct):
@@ -372,7 +486,7 @@ def run_single_speaker(book_content, speaker_name, instruct):
     to a single speaker. Used for first-person memoirs, non-fiction, etc.,
     where character detection is unnecessary."""
     segments = split_into_chunks(book_content, max_size=SINGLE_SPEAKER_MAX_CHARS)
-    print(f"Split into {len(segments)} narration segments at paragraph/sentence boundaries")
+    print(f"Split into {len(segments)} narration segments")
 
     entries = [
         {"speaker": speaker_name, "text": segment, "instruct": instruct}
@@ -380,66 +494,117 @@ def run_single_speaker(book_content, speaker_name, instruct):
     ]
 
     if not entries:
-        print("Error: No script entries generated (input text is empty?)")
+        print("Error: no entries generated (is the text empty?)")
         sys.exit(1)
 
     _write_script_output(entries)
 
 
+def _load_config():
+    config_path = os.path.join(os.path.dirname(__file__), "config.json")
+    if not os.path.exists(config_path):
+        print("Warning: config.json not found, using default settings.")
+        return {}
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"Warning: could not read config.json: {e}")
+        return {}
+
+
+def _parse_chunk_list(value, total):
+    """Parse "3,5,8-10" into a sorted list of valid 1-based chunk indices."""
+    indices = set()
+    for part in (value or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            indices.update(range(int(a), int(b) + 1))
+        else:
+            indices.add(int(part))
+    bad = [i for i in indices if i < 1 or i > total]
+    if bad:
+        raise ValueError(f"no such chunks: {bad} (the book has {total} chunks)")
+    return sorted(indices)
+
+
+def _print_report(progress):
+    c = sp.counts(progress)
+    print("\n" + "=" * 60)
+    print(f"SUMMARY: {c['done'] + c['warning']}/{c['total']} chunks generated "
+          f"({c['done']} without problems, {c['warning']} with warnings, "
+          f"{c['failed']} failed, {c['pending']} still to generate)")
+    for ch in progress["chunks"]:
+        if ch["status"] == "failed":
+            print(f"  Chunk {ch['index']}: FAILED - {msg_text(ch.get('error', ''))}")
+        elif ch["status"] == "warning":
+            print(f"  Chunk {ch['index']}: WARNING - {'; '.join(msg_text(w) for w in ch.get('warnings', []))}")
+    if c["failed"] or c["warning"]:
+        print("Open 'Script progress' in the Script tab to read the chunks "
+              "and regenerate the ones with problems.")
+    print("=" * 60)
+
+
+def _handle_sigterm(signum, frame):
+    # Turn a termination request (Stop button) into SystemExit so that the
+    # progress file is marked as interrupted before the process exits.
+    # Further SIGTERMs (the app repeats them until the process ends) are
+    # ignored so they cannot interrupt the final save.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(143)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate annotated audiobook script.")
-    parser.add_argument("input_file_path", help="Path to the input text/markdown/EPUB text file.")
+    parser.add_argument("input_file_path", nargs="?",
+                        help="Path to the input text/markdown/EPUB text file (not needed with --resume).")
     parser.add_argument("--single-speaker", action="store_true",
                         help="Skip LLM and attribute the whole text to one speaker.")
-    parser.add_argument("--speaker-name", default="Narrator",
-                        help="Speaker name used in single-speaker mode (default: Narrator).")
+    parser.add_argument("--speaker-name", default="NARRATOR",
+                        help="Speaker name used in single-speaker mode (default: NARRATOR).")
     parser.add_argument("--instruct", default="Neutral narration.",
                         help="Voice direction used in single-speaker mode.")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue the run saved in script_progress.json: process pending "
+                             "and failed chunks only.")
+    parser.add_argument("--chunks", default="",
+                        help="With --resume: (re)generate only these chunks, e.g. '3,5,8-10'.")
     args = parser.parse_args()
 
-    input_file_path = args.input_file_path
-    print(f"Processing book from: {input_file_path}")
-
-    if not os.path.exists(input_file_path):
-        print(f"Error: Input file not found: {input_file_path}")
-        sys.exit(1)
-
-    with open(input_file_path, 'r', encoding='utf-8') as f:
-        book_content = f.read()
-
-    # Fix encoding artifacts
-    book_content = fix_mojibake(book_content)
-
-    print(f"Read {len(book_content)} characters")
+    signal.signal(signal.SIGTERM, _handle_sigterm)
 
     if args.single_speaker:
-        print(f"Single-speaker mode: attributing all narration to '{args.speaker_name}'")
+        if not args.input_file_path or not os.path.exists(args.input_file_path):
+            print(f"Error: input file not found: {args.input_file_path}")
+            sys.exit(1)
+        with open(args.input_file_path, 'r', encoding='utf-8') as f:
+            book_content = fix_mojibake(f.read())
+        print(f"Processing book: {args.input_file_path} ({len(book_content)} characters)")
+        print(f"Single voice: the whole text is assigned to '{args.speaker_name}'")
         run_single_speaker(book_content, args.speaker_name, args.instruct)
         return
 
-    # Load LLM config
-    config_path = os.path.join(os.path.dirname(__file__), "config.json")
-    config = {}
-    if os.path.exists(config_path):
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except Exception as e:
-            print(f"Warning: Failed to load config.json: {e}")
-    else:
-        print("Warning: config.json not found. Using defaults.")
-
+    config = _load_config()
     llm_config = config.get("llm", {})
     base_url = llm_config.get("base_url", "http://localhost:11434/v1")
     api_key = llm_config.get("api_key", "local")
     model_name = llm_config.get("model_name", "richardyoung/qwen3-14b-abliterated:Q8_0")
+    provider = llm_config.get("provider", "local")
+    claude = None
+    if provider == "claude":
+        import claude_backend
+        claude_cfg = claude_backend.load_claude_config(config)
+        claude = {"client": claude_backend.make_client(claude_cfg), "cfg": claude_cfg}
+        model_name = claude_cfg["model"]
 
-    # Load custom prompts or use defaults
-    prompts_config = config.get("prompts", {})
-    system_prompt = prompts_config.get("system_prompt") or DEFAULT_SYSTEM_PROMPT
-    user_prompt_template = prompts_config.get("user_prompt") or DEFAULT_USER_PROMPT
+    # The user's own prompts, or the defaults of the book language (Setup > Language)
+    language = languages.book_language(config)
+    system_prompt = prompt_library.resolve(config, "system_prompt")
+    user_prompt_template = prompt_library.resolve(config, "user_prompt")
 
-    # Load generation settings
     generation_config = config.get("generation", {})
     chunk_size = generation_config.get("chunk_size", 3000)
     max_tokens = generation_config.get("max_tokens", 4096)
@@ -449,50 +614,181 @@ def main():
     min_p = generation_config.get("min_p", 0)
     presence_penalty = generation_config.get("presence_penalty", 0.0)
     banned_tokens = generation_config.get("banned_tokens", [])
+    llm_thinking = bool(generation_config.get("llm_thinking", False))
 
-    print(f"Connecting to: {base_url}")
-    print(f"Using model: {model_name}")
-    print(f"Chunk size: {chunk_size} chars, Max tokens: {max_tokens}")
+    # ── Build or load the progress file ──────────────────────────────────────
+    if args.resume:
+        progress = sp.load_progress(PROGRESS_PATH)
+        if not progress:
+            print("Error: there is no generation to resume (script_progress.json missing or unreadable).")
+            sys.exit(1)
+        total_chunks = len(progress["chunks"])
+        book_text_lower = "\n\n".join(ch.get("source_text", "") for ch in progress["chunks"]).lower()
+        # A previous run may have been killed while regenerating chunks: put
+        # their earlier results back before deciding what to process.
+        restored = sp.restore_unprocessed(progress)
+        if restored:
+            print(f"Restored the previous version of chunks: {', '.join(map(str, restored))}")
+        print(f"Resuming generation of: {progress.get('source_name', '?')} ({total_chunks} chunks)")
+
+        src = progress.get("source_file", "")
+        if src and os.path.exists(src):
+            with open(src, 'r', encoding='utf-8') as f:
+                if sp.hash_text(fix_mojibake(f.read())) != progress.get("source_hash"):
+                    print("Warning: the book file changed since the generation started. "
+                          "Continuing with the text saved at the start.")
+        if progress.get("chunk_size") != chunk_size:
+            print(f"Note: keeping the original split into chunks of {progress.get('chunk_size')} characters "
+                  f"(the current settings say {chunk_size}).")
+
+        if args.chunks:
+            try:
+                wanted = _parse_chunk_list(args.chunks, total_chunks)
+            except ValueError as e:
+                print(f"Error: {e}")
+                sys.exit(1)
+            to_process = [progress["chunks"][i - 1] for i in wanted]
+            for ch in to_process:
+                sp.mark_for_regeneration(ch)
+            print(f"Chunks to regenerate: {', '.join(str(i) for i in wanted)}")
+        else:
+            to_process = [ch for ch in progress["chunks"] if ch["status"] in ("pending", "failed")]
+            # Mark them pending again so the UI shows them as "to do" until processed.
+            for ch in to_process:
+                ch["status"] = "pending"
+    else:
+        input_file_path = args.input_file_path
+        if not input_file_path or not os.path.exists(input_file_path):
+            print(f"Error: input file not found: {input_file_path}")
+            sys.exit(1)
+        print(f"Processing book: {input_file_path}")
+        with open(input_file_path, 'r', encoding='utf-8') as f:
+            book_content = fix_mojibake(f.read())
+        print(f"Read {len(book_content)} characters")
+        book_text_lower = book_content.lower()
+
+        chunk_texts = split_into_chunks(book_content, max_size=chunk_size)
+        total_chunks = len(chunk_texts)
+        if not total_chunks:
+            print("Error: the text is empty")
+            sys.exit(1)
+        progress = sp.new_progress(input_file_path, book_content, chunk_texts, chunk_size, model_name)
+        to_process = list(progress["chunks"])
+        print(f"Split into {total_chunks} chunks of about {chunk_size} characters")
+
+    if claude is not None:
+        print("LLM: Claude (API Anthropic)")
+        print(f"Model: {model_name} | effort: {claude['cfg']['effort']}")
+    else:
+        print(f"LLM server: {base_url}")
+        print(f"Model: {model_name}")
+    print(f"Book language: {language or 'not set'}")
+    print(f"Max tokens: {max_tokens}")
     if banned_tokens:
         print(f"Banned tokens: {banned_tokens}")
 
-    # Create OpenAI client with custom base URL
-    client = OpenAI(
-        base_url=base_url,
-        api_key=api_key
-    )
+    progress["status"] = "running"
+    progress["stop_reason"] = ""
+    progress["model_name"] = model_name
+    sp.save_progress(PROGRESS_PATH, progress)
 
-    # Split into chunks at natural boundaries
-    chunks = split_into_chunks(book_content, max_size=chunk_size)
-    total_chunks = len(chunks)
+    if not to_process:
+        print("No chunks to generate: all of them have been processed already.")
+    else:
+        print(f"Chunks to process in this run: {len(to_process)}")
 
-    print(f"Split into {total_chunks} chunks at paragraph/sentence boundaries")
+    client = None
+    if claude is None:
+        client = apply_llm_thinking(OpenAI(base_url=base_url, api_key=api_key), llm_thinking)
+        print(f"LLM thinking: {'on' if llm_thinking else 'off'}")
 
-    all_entries = []
-    for i, chunk in enumerate(chunks, 1):
-        print(f"Processing chunk {i}/{total_chunks} ({len(chunk)} chars)...")
+    # ── Generate, saving after every chunk ───────────────────────────────────
+    finished = False
+    consecutive_api_failures = 0
+    try:
+        for n, chunk in enumerate(to_process, 1):
+            i = chunk["index"]
+            print(f"Processing chunk {i}/{total_chunks} ({len(chunk['source_text'])} characters) "
+                  f"[{n}/{len(to_process)} in this run]...")
 
-        previous = all_entries if len(all_entries) > 0 else None
-        entries = process_chunk(
-            client, model_name, chunk, i, total_chunks,
-            previous_entries=previous,
-            system_prompt=system_prompt,
-            user_prompt_template=user_prompt_template,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            top_p=top_p,
-            top_k=top_k,
-            min_p=min_p,
-            presence_penalty=presence_penalty,
-            banned_tokens=banned_tokens
-        )
-        all_entries.extend(entries)
-        print(f"  Got {len(entries)} entries")
+            info = {}
+            entries = process_chunk(
+                client, model_name, chunk["source_text"], i, total_chunks,
+                previous_entries=sp.previous_entries(progress, i) or None,
+                system_prompt=system_prompt,
+                user_prompt_template=user_prompt_template,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                top_k=top_k,
+                min_p=min_p,
+                presence_penalty=presence_penalty,
+                banned_tokens=banned_tokens,
+                info=info,
+                claude=claude,
+                language=language,
+            )
+            replaced = sanitize_speakers(entries, book_text_lower)
+            if replaced:
+                print("  Speakers that are not characters of the book, given to NARRATOR: "
+                      + ", ".join(f"{k} ({v})" for k, v in replaced.items()))
+            sp.record_chunk_result(chunk, entries, info)
+            sp.save_progress(PROGRESS_PATH, progress)
 
+            if chunk["status"] == "failed":
+                print(f"  Chunk {i} FAILED: {msg_text(chunk['error'])}")
+            elif chunk["status"] == "warning":
+                print(f"  {len(chunk['entries'])} entries - WARNING: {'; '.join(msg_text(w) for w in chunk['warnings'])}")
+            else:
+                print(f"  {len(chunk['entries'])} entries (text coverage {round(chunk['coverage'] * 100)}%)")
+
+            # Count connection failures even when an older result was kept for the chunk
+            if not entries and info.get("error_type") == "api":
+                consecutive_api_failures += 1
+            else:
+                consecutive_api_failures = 0
+
+            if consecutive_api_failures >= MAX_CONSECUTIVE_API_FAILURES:
+                progress["stop_reason"] = msg(
+                    "The LLM is not responding ({n} chunks in a row failed with connection errors). "
+                    "Check the LLM server and press 'Resume'.", n=consecutive_api_failures)
+                print(f"\nGENERATION PAUSED: {msg_text(progress['stop_reason'])}")
+                break
+        else:
+            finished = True
+    finally:
+        restored = sp.restore_unprocessed(progress)
+        if restored:
+            print(f"Chunks not reprocessed, previous version kept: {', '.join(map(str, restored))}")
+        if not finished:
+            progress["status"] = "interrupted"
+            if not progress.get("stop_reason"):
+                progress["stop_reason"] = msg("Generation stopped before the end.")
+            sp.save_progress(PROGRESS_PATH, progress)
+            print("Progress saved: you can resume the generation where it stopped.")
+
+    if not finished:
+        _print_report(progress)
+        sys.exit(2)
+
+    c = sp.counts(progress)
+    if c["pending"]:
+        progress["status"] = "interrupted"
+        progress["stop_reason"] = msg("{n} chunks still to generate.", n=c['pending'])
+        sp.save_progress(PROGRESS_PATH, progress)
+        _print_report(progress)
+        print("The final script was not updated: press 'Resume' to complete it, "
+              "or 'Use partial script'.")
+        sys.exit(2)
+
+    progress["status"] = "completed"
+    sp.save_progress(PROGRESS_PATH, progress)
+    _print_report(progress)
+
+    all_entries = sp.assembled_entries(progress)
     if not all_entries:
-        print("Error: No script entries generated")
+        print("Error: no entries generated")
         sys.exit(1)
-
     _write_script_output(all_entries)
 
 

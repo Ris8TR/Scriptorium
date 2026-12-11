@@ -1,21 +1,114 @@
-<img width="475" height="467" alt="Alexandria Logo" src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" />
+<div align="center">
 
-# Alexandria Audiobook Generator
+<img width="300" alt="Alexandria logo" src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" />
 
-English | [中文](README_CN.md)
+# 🏛️ Alexandria
 
-> **A note to new users:** Alexandria has recently seen a sudden surge of attention and new users. As a small project, I may not be able to respond to every issue promptly. Before opening an issue, please read this README and the [Wiki](https://github.com/Finrandojin/alexandria-audiobook/wiki) thoroughly — most common questions are already answered there. Thank you for your patience!
+### *The library where every book finds its voice*
 
-Transform any book or novel into a fully-voiced audiobook using AI-powered script annotation and text-to-speech. Features a built-in Qwen3-TTS engine with batch processing and a browser-based editor for fine-tuning every line before final export.
+The ancient Library of Alexandria set out to hold every book of the known world.<br>
+This one reads them aloud: it turns any novel into a **fully voiced audiobook**, with an LLM<br>
+that writes the script and a cast of AI voices — one for every character.
 
-## Example: [sample.mp3](https://github.com/user-attachments/files/25276110/sample.mp3)
+[![License: MIT](https://img.shields.io/badge/license-MIT-c9a227)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12-3776AB?logo=python&logoColor=white)](#-opening-the-doors--installation)
+[![Qwen3-TTS](https://img.shields.io/badge/voices-Qwen3--TTS-8b6f47)](https://github.com/Qwen/Qwen3-TTS)
+[![NVIDIA CUDA](https://img.shields.io/badge/NVIDIA-CUDA%2012.8-76B900?logo=nvidia&logoColor=white)](#gpu-compatibility)
+[![AMD ROCm](https://img.shields.io/badge/AMD-ROCm-ED1C24?logo=amd&logoColor=white)](#gpu-compatibility)
+[![Interface](https://img.shields.io/badge/interface-EN%20%C2%B7%20IT%20%C2%B7%20FR%20%C2%B7%20ES%20%C2%B7%20DE-c9a227)](#languages)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/ris8tr)
 
+**[Install](#-opening-the-doors--installation)** ·
+**[What's new](#-new-wings-of-the-library--what-this-fork-adds)** ·
+**[Quick start](#-the-path-through-the-halls--quick-start)** ·
+**[Book series](#book-series-tab)** ·
+**[Troubleshooting](#-when-a-scroll-tears--troubleshooting)** ·
+**[Support](#-support-the-library--donations)**
 
-## Screenshots
+</div>
+
+<br>
+
+> [!NOTE]
+> This is a fork of [Finrandojin/alexandria-audiobook](https://github.com/Finrandojin/alexandria-audiobook), with a multilingual interface, book series, voice actors, resumable scripts and a Windows installer for NVIDIA and AMD. Everything the original does still works.
+
+<details>
+<summary><b>📖 Catalogue of the library</b> (table of contents)</summary>
+
+<br>
+
+| Hall | What you find there |
+|------|--------------------|
+| 🏛️ [New wings of the library](#-new-wings-of-the-library--what-this-fork-adds) | What this fork adds |
+| 🎧 [Listen and look](#-listen-and-look) | Audio sample and screenshots |
+| 📚 [The collection](#-the-collection--features) | Features |
+| 🧰 [Before you enter](#-before-you-enter--requirements) | Requirements and GPU compatibility |
+| 🗝️ [Opening the doors](#-opening-the-doors--installation) | Installation: Windows, Pinokio, Docker, pip |
+| 🛡️ [Responsible use](#-responsible-use) | Voice cloning consent and keeping the server local |
+| 🕯️ [Your first visit](#-your-first-visit--what-to-expect) | What to expect on the first launch |
+| 🧭 [The path through the halls](#-the-path-through-the-halls--quick-start) | Quick start |
+| 🖋️ [The scriptorium](#-the-scriptorium--web-interface) | Every tab of the web interface |
+| ⚡ [Performance](#-performance) | Batch settings, benchmarks, ROCm |
+| 📜 [Script format](#-script-format) and 📦 [output files](#-output-files) | What Alexandria reads and writes |
+| 🔌 [API reference](#-api-reference) | Every endpoint, with `curl` examples |
+| 🦉 [Recommended LLM models](#-recommended-llm-models) | Which models write the best scripts |
+| 🩹 [When a scroll tears](#-when-a-scroll-tears--troubleshooting) | Troubleshooting |
+| ⚙️ [Environment variables](#environment-variables), ✒️ [prompts](#-prompt-customization), 🌍 [languages](#languages) | Customization |
+| 🗂️ [Map of the archive](#-map-of-the-archive--project-structure) | Project structure |
+| ☕ [Support the library](#-support-the-library--donations) | Donations |
+
+</details>
+
+## 🏛️ New wings of the library — what this fork adds
+
+#### 🌍 Languages
+
+- **Interface in five languages** — English, Italian, French, Spanish and German, chosen from the menu in the navigation bar (the browser language is used the first time). See [Languages](#languages).
+- **Prompts for the book's language** — the script, review and persona prompts follow the book language set in Setup. English, Italian, French, Spanish and German have their own script prompts, written for the dialogue conventions of each language (« », — dashes, „…“); other languages use the English prompts with the language name filled in.
+
+#### ✍️ Writing the script
+
+- **Choose the EPUB chapters** — an uploaded EPUB is split into chapters (titles from the EPUB 3 navigation document, the EPUB 2 NCX, the first heading or the document title). The Script tab lists them with their length and estimated narration time; only the ticked chapters go into the script, and so into the audio.
+- **Resumable script generation** — every chunk is saved to `script_progress.json` as soon as the LLM answers. The *Script progress* panel shows each chunk, the passages of the book that seem to be missing from the script, and lets you resume after a crash, regenerate only the chunks with problems, or use the partial script.
+- **Stop and resume** — script generation can be stopped from the UI; finished chunks stay saved. After several chunks in a row fail because the LLM server cannot be reached, the run stops by itself instead of going through the whole book.
+- **Claude as script writer** (optional) — the Anthropic API can generate the script instead of a local LLM, with structured outputs, prompt caching and a cost estimate per chunk (`app/claude_backend.py`). Review and voices keep using the local LLM.
+- **No invented speakers** — after every chunk, lines given to a generic or first-person label ("ME", "PROTAGONIST"…) or to a name that appears nowhere in the book go to NARRATOR, instead of getting a wrong voice.
+- **Control over "thinking" models** — a Setup option turns the hidden reasoning of models like Qwen3 or Gemma on or off for script generation, review and personas (off by default: it makes every chunk much slower and can use up all the tokens).
+
+#### 🎭 The cast
+
+- **MiniMax cloud voices** (optional) — clone a voice from a recording or design one from a description with the MiniMax API (global or mainland China endpoints, models speech-2.8-hd to speech-01-hd), through two HTTP endpoints. See [MiniMax](#minimax-this-fork).
+- **Book series** — a *Book series* tab groups the saved scripts of several books and gives them one shared cast, so a character keeps the same voice from one book to the next. See [Book Series Tab](#book-series-tab).
+- **Voice actors and automatic casting** — put the reference recordings of a voice actor in `voice_actors/<actor>/<voice>/ref.wav` (folders named `Narrator`, `Woman1`, `Man2`, `Girl1`, `Boy1`…); the LLM works out the sex and age of every character and the voices are handed out by number of lines, with minor characters sharing the voice of someone who never appears in the same scenes.
+
+#### 🔊 Sound
+
+- **Chatterbox Multilingual as second engine** — clone voices (voice actors, personas, clone files) can be rendered by [Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) (Resemble AI, MIT) instead of Qwen3-TTS: 23 languages, Italian included, with an expressiveness control. It runs in its own environment, installed by `install_chatterbox.bat`. See [Chatterbox](#optional-chatterbox-multilingual).
+- **Cut-off endings fix** — lines where Qwen3-TTS stops in the middle of the last word are detected and regenerated automatically.
+- **Faster code predictor** — a leaner decoding loop for the Qwen3-TTS code predictor, with CUDA graphs and an end-of-speech hold that keeps the model from stopping too early (`app/fast_codepredictor.py`, see [Environment variables](#environment-variables)).
+- **Batch size from text length** — the VRAM estimate for batch rendering takes the length of each sub-batch into account, so short lines are batched together and long ones are not pushed past the VRAM (on Windows that makes the driver spill into system RAM, ~8x slower).
+- **Better audio files** — voicelines are encoded at 160 kbps MP3 (ffmpeg's default at 24 kHz was 32 kbps, which muffled the voice); merging and M4B export show their progress and no longer stop after 10 minutes on long books.
+
+#### 🪟 Windows
+
+- **Windows launcher** — `start_windows.bat` starts the app and, on the first run, asks for NVIDIA or AMD and installs the environment (see [Option A](#option-a-windows-launcher-nvidia-or-amd)). AMD Radeon GPUs can use ROCm on Windows.
+- **Windows robustness** — native crashes (CUDA aborts, access violations) are written to `logs/crash.log` instead of closing the window silently; JSON saves retry when Windows reports the file as in use (antivirus, the app reading it).
+
+<p align="center">— ✦ —</p>
+
+## 🎧 Listen and look
+
+<div align="center">
+
+**▶️ [Listen to a sample](https://github.com/user-attachments/files/25276110/sample.mp3)**
 
 <img src="https://github.com/user-attachments/assets/874b5e30-56d2-4292-b754-4408fc53f5d6" width="30%"></img> <img src="https://github.com/user-attachments/assets/488cde02-6b93-47fa-874b-97a618ae482c" width="30%"></img> <img src="https://github.com/user-attachments/assets/4c0805a6-bb9d-42c1-a9ff-79bb29d0613c" width="30%"></img> <img src="https://github.com/user-attachments/assets/8e58a5bf-ed8f-4864-8545-1e3d9681b0cf" width="30%"></img> <img src="https://github.com/user-attachments/assets/531830da-8668-4189-a0dc-020e6661bfb6" width="30%"></img> 
 
-## Features
+</div>
+
+<p align="center">— ✦ —</p>
+
+## 📚 The collection — features
 
 ### AI-Powered Pipeline
 - **Local & Cloud LLM Support** - Use any OpenAI-compatible API (LM Studio, Ollama, OpenAI, etc.)
@@ -56,9 +149,11 @@ Transform any book or novel into a fully-voiced audiobook using AI-powered scrip
 - **Audacity Export** - One-click zip with per-speaker WAV tracks, LOF project file, and labels for automatic multi-track import into Audacity
 - **M4B Audiobook** - Chaptered M4B (AAC) with per-chunk or auto-detected chapter markers for audiobook players (Audiobookshelf, Apple Books, VLC, etc.)
 
-## Requirements
+<p align="center">— ✦ —</p>
 
-- [Pinokio](https://pinokio.computer/)
+## 🧰 Before you enter — requirements
+
+- [Pinokio](https://pinokio.computer/), or on Windows the included `start_windows.bat` (see [Option A](#option-a-windows-launcher-nvidia-or-amd))
 - LLM server (one of the following):
   - [LM Studio](https://lmstudio.ai/) (local) - recommended: Qwen3 or similar
   - [Ollama](https://ollama.ai/) (local)
@@ -77,7 +172,7 @@ Transform any book or novel into a fully-voiced audiobook using AI-powered scrip
 | **NVIDIA** | Windows | Full support | Driver 550+ (CUDA 12.8) | Flash attention included for faster encoding |
 | **NVIDIA** | Linux | Full support | Driver 550+ (CUDA 12.8) | Flash attention + triton included |
 | **AMD** | Linux | Full support | ROCm 6.3+ | ROCm optimizations applied automatically |
-| **AMD** | Windows | CPU only | N/A | GPU acceleration is not supported — the app runs in CPU mode. For GPU acceleration with AMD, use Linux |
+| **AMD** | Windows | Experimental (this fork) | Adrenalin 26.2.2+ | ROCm 7.2.1 for Windows, installed by `install_windows_rocm.bat` (Radeon RX 9000 and other GPUs supported by AMD's Windows PyTorch). Not tested as much as Linux |
 | **Apple Silicon** | macOS | CPU only | N/A | MPS acceleration is not currently supported. Functional but slow |
 | **Intel** | macOS | CPU only | N/A | |
 
@@ -85,37 +180,125 @@ Transform any book or novel into a fully-voiced audiobook using AI-powered scrip
 
 > **Documentation:** For in-depth guidance on voice types, LoRA training, batch generation, and more, see the [Wiki](https://github.com/Finrandojin/alexandria-audiobook/wiki).
 
-## Installation
+<p align="center">— ✦ —</p>
 
-### Option A: Pinokio (Recommended)
+## 🗝️ Opening the doors — installation
+
+*Every library needs a door. Pick the one that fits your machine.*
+
+### Option A: Windows launcher (NVIDIA or AMD)
+
+Double-click `start_windows.bat` in the project folder. The first time, when `app\env` does not exist yet, it asks which GPU to use and runs the matching installer:
+
+| Choice | Installer | Installs | Download | Disk |
+|--------|-----------|----------|----------|------|
+| 1 — NVIDIA | `install_windows_cuda.bat` | Python 3.10, PyTorch 2.7.0 CUDA 12.8, flash-attention | about 4 GB | about 8 GB |
+| 2 — AMD Radeon | `install_windows_rocm.bat` | Python 3.12, ROCm SDK 7.2.1 and PyTorch 2.9.1 for Windows (AMD wheels) | about 3 GB | about 7 GB |
+
+Each installer shows what it will download and asks for confirmation before starting. It then installs `app/requirements.txt` and `qwen-tts`, prints whether PyTorch sees the GPU, and removes the half-built environment if a step fails, so the next start begins again from scratch. The TTS models (about 3.5 GB each) are downloaded later, the first time you generate audio.
+
+- With [uv](https://docs.astral.sh/uv/) installed the right Python version is downloaded automatically; without it, install Python 3.10 (NVIDIA) or 3.12 (AMD) from [python.org](https://www.python.org/downloads/).
+- NVIDIA needs driver 550 or newer; AMD needs Adrenalin 26.2.2 or newer and a GPU supported by [PyTorch for ROCm on Windows](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/windows/install-pytorch.html).
+- The installers can also be run on their own. To reinstall, delete `app\env` and start again.
+
+Later starts only launch the server on `http://127.0.0.1:4200` (set `ALEXANDRIA_PORT` to change the port) and open the browser; if Alexandria is already running, the script just opens the browser.
+
+### Option B: Pinokio
 
 1. Install [Pinokio](https://pinokio.computer/) if you haven't already
-2. Open Alexandria on Pinokio: **[Install via Pinokio](https://beta.pinokio.co/apps/github-com-finrandojin-alexandria-audiobook)**
-   - Or manually: in Pinokio, click **Download** and paste `https://github.com/Finrandojin/alexandria-audiobook`
+2. In Pinokio, click **Download** and paste `https://github.com/Ris8TR/alexandria-audiobook`
 3. Click **Install** to set up dependencies
 4. Click **Start** to launch the web interface
-
-### Option B: Google Colab (No Install Required)
-
-No GPU or wrong OS? Run Alexandria on a free T4 GPU in your browser:
-
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Finrandojin/alexandria-audiobook/blob/main/alexandria_colab.ipynb)
-
-Requires a free [ngrok account](https://dashboard.ngrok.com/signup) for the web UI tunnel. See the notebook for full instructions.
 
 ### Option C: Docker (NVIDIA GPU)
 
 For integration into automated pipelines or server deployments:
 
 ```bash
-git clone https://github.com/Finrandojin/alexandria-audiobook.git
+git clone https://github.com/Ris8TR/alexandria-audiobook.git
 cd alexandria-audiobook
 docker compose up --build
 ```
 
 Requires [Docker](https://docs.docker.com/get-docker/) with the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html). The web UI is available at `http://localhost:4200`. TTS models download on first use and are cached in a Docker volume. User data (uploads, voice configs, trained LoRA adapters, audio output) persists via bind mounts to the project directory.
 
-## First Launch — What to Expect
+> [!WARNING]
+> Inside the container the server listens on `0.0.0.0`, and `"4200:4200"` in `docker-compose.yml` publishes it on every network interface of the host. Alexandria has no login: on a machine reachable from other networks change the mapping to `"127.0.0.1:4200:4200"`, or put the container behind your own authenticated proxy. See [Keep the library local](#keep-the-library-local).
+
+### Option D: Manual install with pip
+
+For Linux, macOS, or anyone who prefers to set things up by hand, with Python 3.10–3.12. For AMD GPUs on Windows use [Option A](#option-a-windows-launcher-nvidia-or-amd): it installs AMD's ROCm wheels, which pip cannot find on its own.
+
+```bash
+git clone https://github.com/Ris8TR/alexandria-audiobook.git
+cd alexandria-audiobook
+python -m venv app/env
+source app/env/bin/activate          # Windows: app\env\Scripts\activate
+
+# 1. PyTorch for your hardware, first (otherwise pip picks the CPU-only build)
+pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128   # NVIDIA
+# pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.3                   # AMD on Linux
+# pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cpu  # CPU only
+
+# 2. Everything else: one file, it includes app/requirements.txt and qwen-tts
+pip install -r requirements.txt
+
+# 3. Start the web UI on http://127.0.0.1:4200
+cd app && python app.py
+```
+
+`requirements.txt` in the project root is the single install entry point; `app/requirements.txt` only holds the pinned app dependencies that it includes. On Windows, `start_windows.bat` finds the same `app/env` and starts the server.
+
+### Optional: Chatterbox Multilingual
+
+[Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) by Resemble AI (MIT license) is a second engine for **cloned voices**: it clones a voice from a few seconds of audio and speaks 23 languages (Arabic, Chinese, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Italian, Japanese, Korean, Malay, Norwegian, Polish, Portuguese, Russian, Spanish, Swahili, Swedish, Turkish). Try it when Qwen3-TTS clones sound flat or have the wrong accent in your book's language.
+
+It needs other versions of `transformers` and `numpy` than Qwen3-TTS, so it gets **its own environment**, `app/env_chatterbox`, and runs in a separate process that Alexandria starts and stops by itself.
+
+| | |
+|---|---|
+| **Windows** | Run `install_chatterbox.bat` and pick NVIDIA (CUDA 12.8), AMD (ROCm 7.2.1, experimental) or CPU. It downloads about 4 GB (NVIDIA), asks before starting, and checks the result. |
+| **Linux / manual** | `python3.12 -m venv app/env_chatterbox`, then in it: PyTorch for your GPU (e.g. `pip install torch==2.7.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128`), `pip install --no-deps chatterbox-tts==0.1.7`, and `pip install "numpy<2" librosa==0.11.0 s3tokenizer transformers==5.2.0 diffusers==0.29.0 "resemble-perth>=1.0.0" conformer==0.3.2 safetensors==0.5.3 spacy-pkuseg pykakasi==2.3.0 pyloudnorm omegaconf soundfile`. (`chatterbox-tts` pins PyTorch 2.6, which has no build for RTX 50 GPUs: that is why it is installed without its dependencies.) |
+| **Use it** | Setup → *Engine for cloned voices* → **Chatterbox Multilingual**. *Expressiveness* (0.25–2, default 0.5) makes delivery more emotional; *Voice guidance* (0–1, default 0.5) lower gives slower, calmer pacing. |
+
+Good to know:
+
+- The model (about 3 GB) downloads from Hugging Face with the first cloned line, and the worker takes about 10 s to load. It uses about **3.5 GB of VRAM**.
+- Speed measured on an RTX 5060 Ti: about **0.8× real time**, one line at a time (Qwen3-TTS renders whole batches at once and is faster). Lines longer than about 280 characters are split at sentence ends and joined with a short pause.
+- The book language in Setup picks Chatterbox's language. Instruct directions are ignored, as with Qwen3-TTS clones; the reference transcript (`ref.txt`) is not needed.
+- Chatterbox adds Resemble AI's inaudible [PerTh watermark](https://github.com/resemble-ai/Perth) to its audio, so it can be identified as AI-generated.
+- Docker images and Pinokio installs do not include it; the CI does not test it.
+- `tts.chatterbox_python` in `app/config.json` points Alexandria to a Chatterbox environment somewhere else.
+
+<p align="center">— ✦ —</p>
+
+## 🛡️ Responsible use
+
+### Voice cloning and consent
+
+Clone **only your own voice, or the voice of someone who gave you explicit permission** for this use. This applies to clone voices, the reference recordings in `voice_actors/` and LoRA training datasets alike.
+
+- Cloning a real person without consent can violate their rights to their voice and image, privacy and data-protection laws (a voice is biometric data in many countries) and the terms of the platforms where you publish the result.
+- Keep the written permission of every voice actor you use, and tell your listeners that the audiobook uses synthetic voices.
+- `voice_actors/` and `Voci/` are excluded from git on purpose: never publish someone else's recordings.
+
+<a id="keep-the-library-local"></a>
+
+### Keep the library local
+
+Alexandria is a **local-first** tool and has **no built-in authentication**: whoever can reach the web UI can upload files, read your books and scripts, run jobs on your GPU and see the API keys stored in the Setup tab.
+
+- By default the server listens only on `127.0.0.1:4200`. Keep it that way, or open it only to a trusted LAN (`ALEXANDRIA_HOST`).
+- Never expose port 4200 to the internet. If you need remote access, put Alexandria behind your own reverse proxy with authentication and HTTPS, or use a VPN.
+- The same applies to Docker: see the note in [Option C](#option-c-docker-nvidia-gpu).
+
+How to report a vulnerability: see [SECURITY.md](SECURITY.md).
+
+<p align="center">— ✦ —</p>
+
+## 🕯️ Your first visit — what to expect
+
+*The first visit to a great library is always a little slow. Here is why.*
 
 If this is your first time running Alexandria, read this before anything else.
 
@@ -173,9 +356,9 @@ The web UI shows high-level status, but **detailed logs are in the Pinokio termi
 
 For common issues and solutions, see [Troubleshooting](https://github.com/Finrandojin/alexandria-audiobook/wiki/Troubleshooting).
 
----
+<p align="center">— ✦ —</p>
 
-## Quick Start
+## 🧭 The path through the halls — quick start
 
 The interface is split into a **5-step core pipeline** (green tabs, numbered) and **advanced tools** (blue tabs, unnumbered). You only need the core pipeline to produce an audiobook.
 
@@ -217,19 +400,29 @@ Each character detected in the script gets a voice card. For each speaker:
 
 These tabs are for power users who want more control over voice creation:
 
+- **Book series** — Give several books of the same series one shared cast of voices, so every character keeps its voice from book to book
 - **Designer** — Create new voices from text descriptions (e.g., "A warm elderly woman with a gentle raspy voice"). Save them to use as clone references in the Voices tab
 - **Dataset** — Build LoRA training datasets interactively, one sample at a time with audio preview
 - **Training** — Train LoRA adapters on voice datasets to create persistent voice identities that follow instruct directions
 
-## Web Interface
+<p align="center">— ✦ —</p>
+
+## 🖋️ The scriptorium — web interface
+
+*Where the scrolls are copied, corrected and given a voice.*
 
 ### Setup Tab
 Configure connections to your LLM and TTS engine.
 
+**LLM Settings:**
+- **Who generates the script** - `Local LLM` (any OpenAI-compatible server) or `Claude` (Anthropic API, paid). With Claude you choose the model and the effort; the API key can also come from the `ANTHROPIC_API_KEY` environment variable, and the estimated cost of each chunk appears in the generation log. Review and voices always use the local LLM.
+- **Let the LLM think before answering** - Turns the hidden reasoning of "thinking" models (Qwen3, Gemma 4…) on or off. Leave it off unless the model needs it: reasoning makes every chunk much slower and on some passages never ends.
+
 **TTS Settings:**
 - **Mode** - `local` (built-in engine) or `external` (connect to Gradio server)
 - **Device** - `auto` (recommended), `cuda`, `cpu`, or `mps`
-- **Language** - TTS synthesis language: English (default), Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian, Spanish, or Auto (let the model detect)
+- **Engine for cloned voices** - `Qwen3-TTS` (default) or `Chatterbox Multilingual` for every clone voice (voice actors, personas, clone files), with its expressiveness, voice guidance and temperature. Shows whether Chatterbox is installed. See [Chatterbox](#optional-chatterbox-multilingual)
+- **Book language** - The language of the book: it picks the TTS synthesis language and the default LLM prompts (`prompts/<language>/`). English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian, Spanish, or Auto (let the model detect)
 - **Parallel Workers** - Batch size for fast batch rendering (higher = more VRAM usage)
 - **Batch Seed** - Fixed seed for reproducible batch output (leave empty for random)
 - **Compile Codec** - Enable `torch.compile` for 3-4x faster batch decoding (adds ~30-60s warmup on first generation)
@@ -243,10 +436,14 @@ Configure connections to your LLM and TTS engine.
 - **Generation Settings** - Chunk size and max tokens for LLM responses
 - **LLM Sampling Parameters** - Temperature, Top P, Top K, Min P, and Presence Penalty
 - **Banned Tokens** - Comma-separated list of tokens to ban from LLM output (useful for disabling thinking mode on models like GLM4, DeepSeek-R1, etc.)
-- **Prompt Customization** - System and user prompts used for script generation. Defaults are loaded from `default_prompts.txt` and can be customized per-session in the UI. Click "Reset to Defaults" to reload the file-based defaults (picks up edits without restarting the app)
+- **Prompt Customization** - System and user prompts used for script generation. Defaults are loaded from `prompts/<language>/default_prompts.txt` for the book language selected above, and can be customized in the UI. Prompts you have not edited switch automatically when you change the book language. Click "Reset to Defaults" to reload the file-based defaults (picks up edits without restarting the app)
 
 ### Script Tab
-Upload a text file (.txt, .md, or .epub) and generate the annotated script. EPUB files are automatically converted to plain text on upload. The LLM converts your book into a structured JSON format with:
+Upload a text file (.txt, .md, or .epub) and generate the annotated script. EPUB files are automatically converted to plain text on upload.
+
+**EPUB chapters** - When the book is an EPUB, a chapter list appears under the file picker: each chapter's title (from the EPUB 3 navigation document, the EPUB 2 NCX, the first heading or the document title, in that order), its length in characters and the estimated narration time (about 900 characters per minute). Tick the chapters you want, with **Select all** / **Select none**; the summary shows how many are selected, their length and the total time. Only the selected chapters are put together as the input of script generation, so the script, the Editor chunks and the final audio contain nothing else. Plain-text files work as before.
+
+The LLM converts your book into a structured JSON format with:
 - Speaker identification (NARRATOR vs character names)
 - Dialogue text with natural vocalizations (written as pronounceable text, not tags)
 - Style directions for TTS delivery
@@ -258,7 +455,14 @@ Upload a text file (.txt, .md, or .epub) and generate the annotated script. EPUB
 4. Short consecutive narrator entries covering the same scene are merged
 5. Invalid instruct fields (physical actions instead of voice directions) are corrected
 
-Review prompts are customizable in `review_prompts.txt` (same format as `default_prompts.txt`).
+Review prompts are customizable in `prompts/<language>/review_prompts.txt` (same format as `default_prompts.txt`).
+
+**Script Progress** - Every chunk is saved to `script_progress.json` as soon as the LLM answers. The panel lists the chunks with their status and the passages of the book that seem to be missing from the generated script. From there you can:
+- **Stop** the generation (finished chunks stay saved) and **Resume** it later, also after a crash or a lost connection
+- **Regenerate** only the chunks with problems, or a list of chunks you choose
+- **Use the partial script** to start working on the chunks generated so far
+
+If the book or the chunk size changes, the saved progress is not reused.
 
 ### Voices Tab
 After script generation, voices are automatically loaded from the annotated script. For each speaker:
@@ -286,6 +490,19 @@ Aliases resolve transitively (A → B → C uses C's config) with cycle detectio
 - Select a designed voice or enter a custom reference audio path
 - Provide the exact transcript of the reference
 - Note: Instruct directions are ignored for cloned voices
+- Clone voices are generated with temperature 0.7 for both the talker and the sub-talker and with the book language, the settings that won a blind listening test in this fork. They can be changed with `clone_temperature`, `clone_subtalker_temperature` and `clone_language` in the `tts` section of `app/config.json`
+
+**Voice Actor Mode (this fork):**
+
+> Use only recordings of voice actors who agreed to be cloned: see [Voice cloning and consent](#voice-cloning-and-consent).
+
+Put the recordings of a voice actor in `voice_actors/<actor>/<voice>/ref.wav`, with one folder per voice named by category and number: `Narrator`, `Woman1`, `Man2`, `Girl1`, `Boy1`… (the same words in the other supported languages work too). Add `ref.txt` with the exact transcript of `ref.wav`, or write it in the Voices tab: without it only the timbre is cloned, which is less faithful.
+
+- Pick an actor and a voice for each character by hand, or
+- **Automatic casting** - the LLM reads the script to work out sex and age of every character, then the voices are handed out by number of lines; minor characters share the voice of someone who never appears in the same scenes. The proposal is shown for review before being written to `voice_config.json`. The LLM analysis is cached in `voice_assign_cache.json`.
+- Characters already voiced by an actor keep their voice when you run Generate Personas.
+
+The folder is ignored by git: never publish recordings of real people without their consent.
 
 **LoRA Voice Mode:**
 - Select a trained LoRA adapter from the Training tab
@@ -296,6 +513,17 @@ Aliases resolve transitively (A → B → C uses C's config) with cycle detectio
 - Set a base voice description (e.g., "Young strong soldier")
 - Each line's instruct is appended as delivery/emotion direction
 - Generates voice on-the-fly using the VoiceDesign model — ideal for minor characters
+
+### Book Series Tab
+Groups the saved scripts of several books (one script per book, in reading order) and gives them **one cast of voices**, so a character sounds the same in every book of the series.
+
+1. Generate the script of each book and save it (Script tab → Saved scripts), or use **Add current script** in the series tab.
+2. Create the series and add the books. When a book is added, the voices it already has are taken for the characters the series does not have yet (the earlier books win).
+3. The **Cast of the series** table lists every character with its lines in each book and its voice; a switch shows only the characters still without a voice.
+4. **Edit the series voices** puts the scripts of all the books, one after the other, in the Voices tab, so Generate Personas, voice actors and automatic casting work on the cast of the whole series. The script that was open, its voices and the Editor chunks are set aside meanwhile, and a banner on every tab reminds you that the series is open. Script generation, review, audio rendering and loading other scripts are blocked until you close it.
+5. **Save to the series** stores the voices in `series/<name>.json` and copies them into the voice configuration of every book (`scripts/<book>.voice_config.json`); **Save and close** or **Close without saving** bring back the script that was open before. If that script is one of the books of the series, it gets the series voices too.
+
+Loading a book of a series — from the series tab or from Saved scripts — always gives it the voices of the series. Add the next book of the series later and only its new characters need a voice.
 
 ### Voice Designer Tab
 Create new voices from text descriptions without needing reference audio.
@@ -374,7 +602,9 @@ Download your completed audiobook as MP3, export as **M4B** with chapter markers
 
 > **Note:** Some Linux audiobook players (e.g. Cozy) have limited M4B support and may not detect the file. The M4B output has been tested with VLC, Haruna, and Audiobookshelf.
 
-## Performance
+<p align="center">— ✦ —</p>
+
+## ⚡ Performance
 
 ### Recommended Settings for Batch Generation
 
@@ -422,7 +652,9 @@ These are applied transparently and require no configuration.
 >
 > ROCm 6.x users and NVIDIA users are not affected.
 
-## Script Format
+<p align="center">— ✦ —</p>
+
+## 📜 Script format
 
 The generated script is a JSON array with `speaker`, `text`, and `instruct` fields:
 
@@ -444,7 +676,12 @@ Vocalizations are written as real pronounceable text that the TTS speaks directl
 - Crying: "Hic... sniff..."
 - Exclamations: "Mmm...", "Hmm...", "Ugh..."
 
-## Output Files
+<p align="center">— ✦ —</p>
+
+## 📦 Output files
+
+<details>
+<summary><b>Show the files Alexandria writes</b></summary>
 
 **Final Audiobook:**
 - `cloned_audiobook.mp3` - Combined audiobook with natural pauses
@@ -481,7 +718,14 @@ Each WAV track is padded to the same total duration with silence where other spe
 - Chapters auto-detected from script headings, or per-chunk when toggled
 - Compatible with Audiobookshelf, Apple Books, VLC, Haruna, and most audiobook players
 
-## API Reference
+</details>
+
+<p align="center">— ✦ —</p>
+
+## 🔌 API reference
+
+<details>
+<summary><b>Show every endpoint</b></summary>
 
 Alexandria exposes a REST API for programmatic access:
 
@@ -490,8 +734,8 @@ Alexandria exposes a REST API for programmatic access:
 # Get current config (empty prompts fall through to file defaults)
 curl http://127.0.0.1:4200/api/config
 
-# Get file-based default prompts (hot-reloads from default_prompts.txt)
-curl http://127.0.0.1:4200/api/default_prompts
+# Get file-based default prompts for a book language (hot-reloads from prompts/<language>/)
+curl "http://127.0.0.1:4200/api/default_prompts?language=French"
 
 # Save config
 curl -X POST http://127.0.0.1:4200/api/config \
@@ -520,8 +764,15 @@ curl -X POST http://127.0.0.1:4200/api/config \
 curl -X POST http://127.0.0.1:4200/api/upload \
   -F "file=@mybook.epub"
 
+# Chapters of the uploaded EPUB (empty list for plain text) and the last selection
+curl http://127.0.0.1:4200/api/chapters
+
 # Generate script (returns task ID)
 curl -X POST http://127.0.0.1:4200/api/generate_script
+
+# Generate the script from some chapters only (0-based indices from /api/chapters)
+curl -X POST http://127.0.0.1:4200/api/generate_script \
+  -H "Content-Type: application/json" -d '{"chapters": [0, 1, 4]}'
 
 # Check status
 curl http://127.0.0.1:4200/api/status/script_generation
@@ -531,6 +782,112 @@ curl -X POST http://127.0.0.1:4200/api/review_script
 
 # Check review status
 curl http://127.0.0.1:4200/api/status/review
+```
+
+### Script Progress (this fork)
+
+```bash
+# Stop script generation (finished chunks stay saved)
+curl -X POST http://127.0.0.1:4200/api/cancel_script
+
+# Chunk-by-chunk state of the current or last generation
+curl http://127.0.0.1:4200/api/script_progress
+
+# Detail of one chunk: source text, generated entries, missing passages
+curl http://127.0.0.1:4200/api/script_progress/chunk/3
+
+# Partial script: entries of every chunk generated so far
+curl http://127.0.0.1:4200/api/script_progress/entries
+
+# Use the partial script as the working script
+curl -X POST http://127.0.0.1:4200/api/script_progress/apply
+```
+
+### Book Series (this fork)
+
+```bash
+# List the series (and the one whose voices are open, if any)
+curl http://127.0.0.1:4200/api/series
+
+# Create a series and set its books (saved scripts, in reading order)
+curl -X POST http://127.0.0.1:4200/api/series -H "Content-Type: application/json" -d '{"name": "The Moon Saga"}'
+curl -X POST http://127.0.0.1:4200/api/series/the_moon_saga/books \
+  -H "Content-Type: application/json" -d '{"books": ["moon_1", "moon_2"]}'
+
+# Save the current script as a book of the series
+curl -X POST http://127.0.0.1:4200/api/series/the_moon_saga/add_current \
+  -H "Content-Type: application/json" -d '{"name": "moon_3"}'
+
+# Characters of the whole series with lines per book and voice
+curl http://127.0.0.1:4200/api/series/the_moon_saga/cast
+
+# Edit the voices of the whole series in the Voices tab, then save and close
+curl -X POST http://127.0.0.1:4200/api/series/the_moon_saga/open_cast
+curl -X POST http://127.0.0.1:4200/api/series/save_cast
+curl -X POST http://127.0.0.1:4200/api/series/close_cast
+
+# Load a book with the voices of its series
+curl -X POST http://127.0.0.1:4200/api/series/the_moon_saga/load_book \
+  -H "Content-Type: application/json" -d '{"book": "moon_2"}'
+
+# Delete a series (the saved scripts are kept)
+curl -X DELETE http://127.0.0.1:4200/api/series/the_moon_saga
+```
+
+### Chatterbox (this fork)
+
+```bash
+# Is the Chatterbox environment installed, selected and loaded?
+curl http://127.0.0.1:4200/api/chatterbox/status
+```
+
+<a id="minimax-this-fork"></a>
+
+### MiniMax (this fork)
+
+Enable it in Setup → *Cloud voices*: provider `MiniMax`, API key (or `MINIMAX_API_KEY`), region (`global` = api.minimax.io, `china` = api.minimaxi.com) and clone model (`speech-2.8-hd`, `speech-2.6-hd`, `speech-02-hd`, `speech-01-hd`). Clone only voices you have permission to use. A cloned voice that is not used for 7 days is deleted by MiniMax.
+
+```bash
+# Regions, clone models, upload purposes and audio formats
+curl http://127.0.0.1:4200/api/minimax/options
+
+# Clone a voice: the recording (mp3/m4a/wav, 10 s - 5 min, max 20 MB) is uploaded to MiniMax, then cloned.
+# voice_id: 8-256 characters, starts with a letter, letters/digits/-/_.
+# Optional: prompt_file (< 8 s) + prompt_text for better similarity, preview_text for a demo (billed).
+curl -X POST http://127.0.0.1:4200/api/minimax/voice_clone \
+  -F "file=@narrator.wav" -F "voice_id=Narrator_01" -F "preview_text=Good evening, reader."
+
+# Design a voice from a description; the preview is saved under designed_voices/minimax/
+curl -X POST http://127.0.0.1:4200/api/minimax/voice_design \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "A calm, warm old librarian", "preview_text": "Welcome to the library."}'
+```
+
+The returned `voice_id` can be stored on a voice in `voice_config.json` (`"voice_id"` field).
+
+### Voice Actors (this fork)
+
+```bash
+# List voice actors and their voices
+curl http://127.0.0.1:4200/api/voice_actors
+
+# Save the transcript of a voice's ref.wav (ref.txt)
+curl -X POST http://127.0.0.1:4200/api/voice_actors/ref_text \
+  -H "Content-Type: application/json" \
+  -d '{"actor": "MyActor", "voice": "Woman1", "text": "Exact words spoken in ref.wav"}'
+
+# Start automatic casting ("reanalyze": true ignores the cached LLM analysis)
+curl -X POST http://127.0.0.1:4200/api/voice_actors/auto_assign \
+  -H "Content-Type: application/json" -d '{"actor": "MyActor", "reanalyze": false}'
+
+# Poll the proposal (in "result" when "running" is false), or cancel
+curl http://127.0.0.1:4200/api/status/voice_assign
+curl -X POST http://127.0.0.1:4200/api/voice_actors/cancel_assign
+
+# Write the chosen voices into voice_config.json
+curl -X POST http://127.0.0.1:4200/api/voice_actors/apply_assignment \
+  -H "Content-Type: application/json" \
+  -d '{"actor": "MyActor", "assignments": [{"name": "ANNA", "voice": "Woman1"}, {"name": "GUARD", "voice": "Man2", "alias_of": null}]}'
 ```
 
 ### Voice Management
@@ -725,105 +1082,11 @@ curl http://127.0.0.1:4200/api/status/audacity_export
 curl http://127.0.0.1:4200/api/export_audacity --output audacity_export.zip
 ```
 
-## Python Integration
+</details>
 
-```python
-import requests
+<p align="center">— ✦ —</p>
 
-BASE = "http://127.0.0.1:4200"
-
-# Upload and generate script
-with open("mybook.txt", "rb") as f:
-    requests.post(f"{BASE}/api/upload", files={"file": f})
-
-requests.post(f"{BASE}/api/generate_script")
-
-# Poll for completion
-import time
-while True:
-    status = requests.get(f"{BASE}/api/status/script_generation").json()
-    if status.get("status") in ["completed", "error"]:
-        break
-    time.sleep(2)
-
-# Configure voices
-voice_config = {
-    "NARRATOR": {"type": "custom", "voice": "Ryan", "character_style": "calm narrator"},
-    "HERO": {"type": "custom", "voice": "Aiden", "character_style": "brave, determined"}
-}
-requests.post(f"{BASE}/api/save_voice_config", json=voice_config)
-
-# Fast batch render all chunks
-chunks = requests.get(f"{BASE}/api/chunks").json()
-indices = [c["id"] for c in chunks]
-requests.post(f"{BASE}/api/generate_batch_fast", json={"indices": indices})
-# ... poll until all chunks status == "done" ...
-requests.post(f"{BASE}/api/merge")
-
-# Download
-with open("output.mp3", "wb") as f:
-    f.write(requests.get(f"{BASE}/api/audiobook").content)
-
-# Export to Audacity
-requests.post(f"{BASE}/api/export_audacity")
-# ... poll /api/status/audacity_export until not running ...
-with open("audacity_export.zip", "wb") as f:
-    f.write(requests.get(f"{BASE}/api/export_audacity").content)
-```
-
-## JavaScript Integration
-
-```javascript
-const BASE = "http://127.0.0.1:4200";
-
-// Upload file
-const formData = new FormData();
-formData.append("file", fileInput.files[0]);
-await fetch(`${BASE}/api/upload`, { method: "POST", body: formData });
-
-// Generate script
-await fetch(`${BASE}/api/generate_script`, { method: "POST" });
-
-// Poll for completion
-async function waitForTask(taskName) {
-  while (true) {
-    const res = await fetch(`${BASE}/api/status/${taskName}`);
-    const data = await res.json();
-    if (data.status === "completed" || data.status === "error") return data;
-    await new Promise(r => setTimeout(r, 2000));
-  }
-}
-await waitForTask("script_generation");
-
-// Configure and generate
-await fetch(`${BASE}/api/save_voice_config`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    NARRATOR: { type: "custom", voice: "Ryan", character_style: "calm" }
-  })
-});
-
-// Fast batch render all chunks
-const chunks = await (await fetch(`${BASE}/api/chunks`)).json();
-const indices = chunks.map(c => c.id);
-await fetch(`${BASE}/api/generate_batch_fast`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ indices })
-});
-// ... poll until all chunks done ...
-
-// Merge into final audiobook
-await fetch(`${BASE}/api/merge`, { method: "POST" });
-
-// Export to Audacity
-await fetch(`${BASE}/api/export_audacity`, { method: "POST" });
-// ... poll /api/status/audacity_export until not running ...
-// Download zip from GET /api/export_audacity
-```
-
-## Recommended LLM Models
+## 🦉 Recommended LLM models
 
 For script generation, non-thinking models work best:
 - **Qwen3-next** (80B-A3B-instruct) - Excellent JSON output and instruct directions
@@ -835,7 +1098,11 @@ For script generation, non-thinking models work best:
 
 **Thinking models** (DeepSeek-R1, GLM4-air, etc.) can interfere with JSON output. If you must use one, add `<think>` to the **Banned Tokens** field in Setup to disable thinking mode.
 
-## Troubleshooting
+<p align="center">— ✦ —</p>
+
+## 🩹 When a scroll tears — troubleshooting
+
+*Even the best-kept scrolls tear sometimes. Here is how to mend them.*
 
 ### Script generation fails
 - Check LLM server is running and accessible
@@ -849,6 +1116,10 @@ For script generation, non-thinking models work best:
   - Or in Pinokio, add it to start.js `env` field: `env: { HF_ENDPOINT: "https://hf-mirror.com" }`
 - If you hit rate limits, create a free [Hugging Face account](https://huggingface.co/join) and set `HF_TOKEN` to your access token
 - Downloads resume automatically if interrupted — just restart the app
+
+### The server window closes without a message (Windows)
+
+A native error (CUDA abort, access violation) kills Python before it can print anything. This fork writes the traceback to `logs/crash.log`: check the end of that file.
 
 ### TTS generation fails
 - Check the Pinokio terminal for model loading errors
@@ -883,26 +1154,60 @@ Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Alex
 - The system automatically fixes common encoding issues
 - If problems persist, ensure your input text is UTF-8 encoded
 
-## Prompt Customization
+<p align="center">— ✦ —</p>
 
-LLM prompts are stored in plain-text files at the project root, split into system prompt and user prompt sections by a `---SEPARATOR---` delimiter:
+<a id="environment-variables"></a>
 
-- **`default_prompts.txt`** — Prompts for script generation (annotation)
-- **`review_prompts.txt`** — Prompts for script review (error correction)
+## ⚙️ Environment variables
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `ALEXANDRIA_PORT` | `4200` | Port of the web UI |
+| `ALEXANDRIA_HOST` | `127.0.0.1` | Address the server listens on. Keep it local: Alexandria has no login (see [Keep the library local](#keep-the-library-local)) |
+| `ANTHROPIC_API_KEY` | — | API key for Claude, used when the Setup field is empty |
+| `MINIMAX_API_KEY` | — | API key for MiniMax, used when the Setup field is empty |
+| `ALEXANDRIA_FAST_CP` | `1` | `0` turns off the faster code predictor and uses the stock qwen-tts loop |
+| `ALEXANDRIA_CP_GRAPH` | `1` | `0` turns off CUDA graphs in the faster code predictor |
+| `ALEXANDRIA_EOS_HOLD` | `3` | Frames for which the end-of-speech token is held back once the model wants it (prevents cut-off endings); `0` = off |
+
+<p align="center">— ✦ —</p>
+
+## ✒️ Prompt customization
+
+LLM prompts are stored in plain-text files in `prompts/<language code>/`, split into sections by a `---SEPARATOR---` delimiter:
+
+- **`default_prompts.txt`** — script generation (system prompt, user prompt)
+- **`review_prompts.txt`** — script review (system prompt, user prompt)
+- **`persona_prompts.txt`** — persona generation (system prompt, basic user prompt, advanced compilation prompt)
 
 **How it works:**
-- `app/default_prompts.py` and `app/review_prompts.py` read their respective files and export the prompts
-- Prompts hot-reload from disk on every request, so edits take effect immediately without restarting the app
-- `config.json` stores user overrides for generation prompts — when its prompt fields are empty, the file defaults are used
-- The "Reset to Defaults" button in the Web UI fetches the latest file defaults via `/api/default_prompts`
+- The book language (Setup > Book language) picks the folder: `prompts/it/` for Italian, `prompts/fr/` for French, and so on. A language can provide only some of the files: the missing ones are taken from `prompts/en/`, where `<<LANGUAGE>>` is replaced with the name of the book language.
+- `app/prompt_library.py` reads the files on every request, so edits take effect without restarting the app.
+- `config.json` stores only the prompts you have edited. A prompt identical to one of the shipped defaults counts as not edited and keeps following the book language.
+- The "Reset to Defaults" button in the Web UI fetches the defaults for the selected book language via `/api/default_prompts`.
 
 **To customize prompts:**
-1. **Temporary (per-session):** Edit generation prompts directly in the Setup tab's Prompt Customization section
-2. **Permanent (all sessions):** Edit `default_prompts.txt` or `review_prompts.txt` directly — changes are picked up on the next request
+1. **For this installation:** edit the prompts in the Setup tab's Prompt Customization section and save.
+2. **For everyone:** edit the files in `prompts/<language>/` — changes are picked up on the next request.
 
-**Non-English books:** The default LLM prompts are written for English text and reference English-specific conventions (attribution tags like "said he", quotation marks, etc.). When processing books in other languages, you'll get better results by editing the prompts to match that language's dialogue conventions — for example, French guillemets (« »), Japanese brackets (「」), or language-appropriate attribution patterns. Set the TTS **Language** dropdown to match as well.
+**Adding a book language:** create `prompts/<code>/default_prompts.txt` (copy `prompts/en/default_prompts.txt` and rewrite it for the dialogue conventions of the language), then add the language to `app/languages.py` (name, context labels and first-person pronouns).
 
-## Project Structure
+<p align="center">— ✦ —</p>
+
+<a id="languages"></a>
+
+## 🌍 Languages
+
+The interface is written in English; translations live in `app/static/locales/<code>.js` and are applied by `app/static/i18n.js`, which translates the page text, tooltips and messages (including the ones built by scripts, through keys with `{placeholders}`). Messages coming from the server use the `msg()` helper in `app/utils.py`, so the web UI can translate them as well; the log windows stay in English.
+
+To add an interface language: copy `app/static/locales/it.js` to `<code>.js`, translate the values (keep the keys and the `{placeholders}` as they are), add the `<script>` tag in `index.html` and the language to `LANGUAGES` in `i18n.js`.
+
+<p align="center">— ✦ —</p>
+
+## 🗂️ Map of the archive — project structure
+
+<details>
+<summary><b>Show the project tree</b></summary>
 
 ```
 Alexandria/
@@ -913,21 +1218,41 @@ Alexandria/
 │   ├── generate_script.py     # LLM script annotation
 │   ├── generate_personas.py   # LLM persona generation + VoiceDesign voice assignment
 │   ├── review_script.py       # LLM script review (second pass)
-│   ├── utils.py               # Shared utilities (atomic JSON writes)
-│   ├── default_prompts.py     # Generation prompt loader (reads default_prompts.txt)
-│   ├── review_prompts.py      # Review prompt loader (reads review_prompts.txt)
+│   ├── utils.py               # Shared utilities (atomic JSON writes, translatable messages)
+│   ├── languages.py           # Book languages: names, prompt labels, word lists
+│   ├── prompt_library.py      # Default prompts per book language (reads prompts/)
+│   ├── epub_book.py           # EPUB text and chapters (nav, NCX, headings)
+│   ├── minimax_api.py         # MiniMax voice clone / voice design client
+│   ├── chatterbox_backend.py  # Chatterbox engine for clone voices (starts the worker)
+│   ├── chatterbox_worker.py   # Runs in app/env_chatterbox, keeps the Chatterbox model loaded
+│   ├── script_progress.py     # Resumable script generation state (script_progress.json)
+│   ├── claude_backend.py      # Optional script generation through the Claude API
+│   ├── voice_assign.py        # Automatic casting of voice actors onto characters
+│   ├── series.py              # Book series: shared cast of voices across several scripts
+│   ├── fast_codepredictor.py  # Faster Qwen3-TTS code predictor loop
 │   ├── project.py             # Chunk management & batch generation
 │   ├── parse_voices.py        # Voice extraction
 │   ├── config.json            # Runtime configuration (gitignored)
 │   ├── static/index.html      # Web UI
+│   ├── static/i18n.js         # Interface translation
+│   ├── static/locales/        # Interface catalogs (it, fr, es, de)
 │   └── requirements.txt       # Python dependencies
 ├── builtin_lora/              # Pre-trained LoRA voice presets
 ├── dataset_builder/           # Dataset builder project workspace (gitignored)
 ├── designed_voices/           # Saved Voice Designer outputs (gitignored)
 ├── lora_datasets/             # Uploaded/generated training datasets (gitignored)
 ├── lora_models/               # Trained LoRA adapters (gitignored)
-├── default_prompts.txt        # LLM prompts for script generation
-├── review_prompts.txt         # LLM prompts for script review
+├── prompts/                   # LLM prompts per book language (en, it, fr, es, de)
+├── voice_actors/              # Voice actor reference recordings (gitignored)
+├── series/                    # Book series and their shared voices (gitignored)
+├── start_windows.bat          # Windows launcher; creates app/env on the first run
+├── install_windows_cuda.bat   # Windows environment for NVIDIA GPUs (CUDA 12.8)
+├── install_windows_rocm.bat   # Windows environment for AMD GPUs (ROCm 7.2.1)
+├── install_chatterbox.bat     # Optional Chatterbox Multilingual environment (app/env_chatterbox)
+├── requirements.txt           # Single install entry point (app/requirements.txt + qwen-tts)
+├── tests/                     # Unit tests, standard library only (python -m unittest discover -s tests)
+├── .github/workflows/ci.yml   # CI: syntax check, unit tests, requirements resolution
+├── SECURITY.md                # Security policy and how to report a vulnerability
 ├── install.js                 # Pinokio installer
 ├── start.js                   # Pinokio launcher
 ├── reset.js                   # Reset script
@@ -936,15 +1261,37 @@ Alexandria/
 └── README.md
 ```
 
-## Acknowledgements
+</details>
 
+<p align="center">— ✦ —</p>
+
+## 🏺 Acknowledgements
+
+- [Finrandojin](https://github.com/Finrandojin) — author of [Alexandria](https://github.com/Finrandojin/alexandria-audiobook), the project this fork is built on
 - [Ayush Naphade](https://github.com/aayushnaphade) — Persona generation, speaker alias resolution, and contextual script review ([PR #42](https://github.com/Finrandojin/alexandria-audiobook/pull/42)). Check out his project [Lily](https://lily.rayoneai.in/) — looking forward to seeing where it goes!
 - [Michii](https://github.com/on22s) — System Health Dashboard with real-time GPU/disk monitoring ([PR #45](https://github.com/Finrandojin/alexandria-audiobook/pull/45)), cross-platform subprocess runner ([PR #46](https://github.com/Finrandojin/alexandria-audiobook/pull/46)), Voice Training Dataset Preparer tab ([PR #47](https://github.com/Finrandojin/alexandria-audiobook/pull/47))
 
-## License
+<p align="center">— ✦ —</p>
+
+## ⚖️ License
 
 MIT
 
 ### Third-Party Licenses
 
 - [qwen_tts](https://github.com/Qwen/Qwen3-TTS) — Apache License 2.0, Copyright Alibaba Qwen Team
+
+<p align="center">— ✦ —</p>
+
+## ☕ Support the library — donations
+
+<div align="center">
+
+Libraries have always lived on the generosity of their readers.<br>
+If Alexandria gave a voice to one of your books, you can support its development on Ko-fi.
+
+[![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20the%20library-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/ris8tr)
+
+[ko-fi.com/ris8tr](https://ko-fi.com/ris8tr)
+
+</div>

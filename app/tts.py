@@ -19,31 +19,66 @@ def sanitize_filename(name):
 
 def combine_audio_with_pauses(audio_segments, speakers, pause_ms=DEFAULT_PAUSE_MS,
                               same_speaker_pause_ms=SAME_SPEAKER_PAUSE_MS,
-                              pause_overrides=None):
+                              pause_overrides=None, progress=None):
     """Combine audio segments with pauses between them.
 
     Args:
         pause_overrides: Optional list aligned with audio_segments. Each entry is
             the pause (ms) to insert *after* that segment, or None to use the
             default speaker-change logic. The last entry is ignored.
+        progress: Optional callable(done, total) called while combining.
+
+    The PCM data is joined in a single pass. The old version did
+    `combined += gap + segment`, which copies the whole growing audiobook at
+    every chunk: with ~7000 chunks (~10 h of audio) that is terabytes of copying.
     """
     if not audio_segments:
         return None
 
-    combined = audio_segments[0]
-    prev_speaker = speakers[0]
+    # Same target format pydub's `+` would sync to: the highest of each.
+    rate = max(s.frame_rate for s in audio_segments)
+    channels = max(s.channels for s in audio_segments)
+    width = max(s.sample_width for s in audio_segments)
+    frame_bytes = channels * width
 
+    def pcm(seg):
+        if seg.frame_rate != rate:
+            seg = seg.set_frame_rate(rate)
+        if seg.channels != channels:
+            seg = seg.set_channels(channels)
+        if seg.sample_width != width:
+            seg = seg.set_sample_width(width)
+        return seg.raw_data
+
+    silence_cache = {}
+
+    def silence(ms):
+        ms = int(ms)
+        if ms not in silence_cache:
+            silence_cache[ms] = b"\x00" * (int(rate * ms / 1000.0) * frame_bytes)
+        return silence_cache[ms]
+
+    total = len(audio_segments)
+    parts = [pcm(audio_segments[0])]
+    prev_speaker = speakers[0]
     for i, (segment, speaker) in enumerate(zip(audio_segments[1:], speakers[1:])):
         override = pause_overrides[i] if pause_overrides else None
         if override is not None:
-            gap = AudioSegment.silent(duration=override)
+            gap = override
         elif speaker == prev_speaker:
-            gap = AudioSegment.silent(duration=same_speaker_pause_ms)
+            gap = same_speaker_pause_ms
         else:
-            gap = AudioSegment.silent(duration=pause_ms)
-        combined += gap + segment
+            gap = pause_ms
+        parts.append(silence(gap))
+        parts.append(pcm(segment))
         prev_speaker = speaker
+        if progress and (i % 200 == 0):
+            progress(i + 2, total)
 
+    combined = AudioSegment(data=b"".join(parts), sample_width=width,
+                            frame_rate=rate, channels=channels)
+    if progress:
+        progress(total, total)
     return combined
 
 
@@ -85,6 +120,40 @@ def compute_timeline(chunks_with_audio, pause_ms=DEFAULT_PAUSE_MS,
     return timeline
 
 
+# Write a Python traceback to logs/crash.log if the process dies on a native
+# error (access violation, CUDA abort), which otherwise closes the server
+# window without any message.
+try:
+    import faulthandler as _fh
+    _crash_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
+    os.makedirs(_crash_dir, exist_ok=True)
+    _crash_file = open(os.path.join(_crash_dir, "crash.log"), "a", encoding="utf-8")
+    _fh.enable(file=_crash_file, all_threads=True)
+except Exception:
+    pass
+
+
+def _clone_reference(voice_data):
+    """Return (absolute ref audio path or None, transcript or "") for a clone voice.
+
+    Relative paths are resolved against the project root. When the config has
+    no transcript, a ref.txt next to the audio file (voice actors in voice_actors/) is used.
+    """
+    ref_audio = voice_data.get("ref_audio")
+    ref_text = (voice_data.get("ref_text") or "").strip()
+    if not ref_audio:
+        return None, ref_text
+    if not os.path.isabs(ref_audio):
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        ref_audio = os.path.join(root_dir, ref_audio)
+    if not ref_text:
+        txt_path = os.path.join(os.path.dirname(ref_audio), "ref.txt")
+        if os.path.isfile(txt_path):
+            with open(txt_path, "r", encoding="utf-8-sig") as f:
+                ref_text = f.read().strip()
+    return ref_audio, ref_text
+
+
 class TTSEngine:
     """TTS engine supporting local (qwen-tts) and external (Gradio) backends.
 
@@ -103,7 +172,30 @@ class TTSEngine:
         self._compile_codec_enabled = tts_config.get("compile_codec", False)
 
         # Language setting (passed to Qwen3-TTS)
-        self._language = tts_config.get("language", "English")
+        self._language = tts_config.get("language", "Italian")
+
+        # Clone voices: settings chosen by a blind listening test (8 lines,
+        # 4 voices, 5 variants). "Italian" + temperature 0.7 on both the talker
+        # and the sub-talker won over the defaults (Auto, 0.9 / 0.9).
+        self._clone_gen_kwargs = {
+            "language": tts_config.get("clone_language", self._language),
+            "temperature": float(tts_config.get("clone_temperature", 0.7)),
+            "subtalker_temperature": float(tts_config.get("clone_subtalker_temperature", 0.7)),
+        }
+
+        # MiniMax voice cloning / design (cloud, optional): the "minimax" section of config.json
+        self._minimax_config = config.get("minimax") or {}
+
+        # Engine for clone voices: "qwen" (Qwen3-TTS Base) or "chatterbox"
+        # (Chatterbox Multilingual, in its own environment: see chatterbox_backend.py)
+        self._clone_engine = tts_config.get("clone_engine", "qwen")
+        self._chatterbox_settings = {
+            "exaggeration": float(tts_config.get("chatterbox_exaggeration", 0.5)),
+            "cfg_weight": float(tts_config.get("chatterbox_cfg_weight", 0.5)),
+            "temperature": float(tts_config.get("chatterbox_temperature", 0.8)),
+        }
+        self._chatterbox_python = tts_config.get("chatterbox_python") or ""
+        self._chatterbox = None  # ChatterboxWorker, started on first use
 
         # Sub-batching config
         self._sub_batch_enabled = tts_config.get("sub_batch_enabled", True)
@@ -126,6 +218,25 @@ class TTSEngine:
         # LoRA clone prompt cache: adapter_path -> reusable voice_clone_prompt
         self._lora_prompt_cache = {}
 
+
+    # --- MiniMax (cloud voice cloning and voice design) ---------------------
+
+    def _minimax(self):
+        import minimax_api
+        return minimax_api.MiniMaxClient.from_config({"minimax": self._minimax_config})
+
+    def minimax_upload_audio(self, path, purpose="voice_clone"):
+        """POST /v1/files/upload: upload a recording, returns its file_id."""
+        return self._minimax().upload_audio(path, purpose)
+
+    def minimax_clone_voice(self, file_id, voice_id, **kwargs):
+        """POST /v1/voice_clone: clone a voice from an uploaded file."""
+        return self._minimax().clone_voice(file_id, voice_id, **kwargs)
+
+    def minimax_voice_design(self, prompt, preview_text, voice_id=None):
+        """POST /v1/voice_design: create a voice from a text description."""
+        return self._minimax().voice_design(prompt, preview_text, voice_id)
+
     @property
     def mode(self):
         return self._mode
@@ -136,6 +247,83 @@ class TTSEngine:
         if isinstance(wav, list):
             return np.concatenate(wav) if len(wav) > 1 else wav[0]
         return wav
+
+    # --- Cut-off endings -------------------------------------------------
+    # Qwen3-TTS sometimes emits the end token while it is still saying the
+    # last word: the audio stops abruptly, without the short natural tail of
+    # silence. Measured on ~4700 lines: ~9% on average, 19% on questions,
+    # ~30% on sentences without final punctuation. Same with the original
+    # code, so it is a behavior of the model.
+    _END_PUNCT = ".!?…;:»\"'”’)]"
+    ABRUPT_MAX_RETRIES = 2
+
+    @classmethod
+    def _tts_text(cls, text):
+        """Text for the model: makes sure it ends with punctuation."""
+        t = (text or "").rstrip()
+        if t and t[-1] not in cls._END_PUNCT:
+            t += "."
+        return t
+
+    @staticmethod
+    def _ends_abruptly(audio, sr):
+        """True if the audio ends while there is still voice (no tail of silence)."""
+        a = np.asarray(audio, dtype=np.float32).reshape(-1)
+        hop = max(1, int(sr * 0.01))
+        win = hop * 2
+        if len(a) < sr * 0.3 or len(a) < win * 10:
+            return False
+        a = np.pad(a, win // 2)  # centered frames, like librosa (center=True)
+        n = (len(a) - win) // hop + 1
+        idx = np.arange(win)[None, :] + hop * np.arange(n)[:, None]
+        rms = np.sqrt(np.mean(a[idx] ** 2, axis=1))
+        ref = float(np.percentile(rms, 90)) + 1e-9
+        voiced = np.nonzero(rms > 0.1 * ref)[0]
+        if len(voiced) == 0:
+            return False
+        trailing_silence = (n - 1 - voiced[-1]) * hop / sr
+        tail = float(rms[-8:].mean()) / ref
+        return trailing_silence < 0.04 and tail > 0.15
+
+    def _fix_abrupt_endings(self, model, prompt, texts, audios, sr, label="", **gen_kwargs):
+        """Regenerate the lines that end abruptly (up to ABRUPT_MAX_RETRIES times).
+
+        texts/audios: parallel lists (text already passed through _tts_text, numpy audio).
+        Keeps the first version with a natural ending; if none has one, keeps the
+        longest (as long as it is not over 1.6x the original, to avoid hallucinations).
+        """
+        audios = list(audios)
+        todo = [i for i, a in enumerate(audios) if self._ends_abruptly(a, sr)]
+        if not todo:
+            return audios
+        n_flagged = len(todo)
+        for attempt in range(self.ABRUPT_MAX_RETRIES):
+            if not todo:
+                break
+            try:
+                wavs, _ = model.generate_voice_clone(
+                    text=[texts[i] for i in todo],
+                    voice_clone_prompt=prompt,
+                    non_streaming_mode=True,
+                    max_new_tokens=2048,
+                    **gen_kwargs,
+                )
+            except Exception as e:
+                print(f"    {label}retry of cut-off endings failed: {e}")
+                break
+            still = []
+            for i, w in zip(todo, wavs):
+                w = self._concat_audio(w)
+                if not self._ends_abruptly(w, sr):
+                    audios[i] = w
+                else:
+                    if len(audios[i]) < len(w) <= 1.6 * len(audios[i]):
+                        audios[i] = w
+                    still.append(i)
+            todo = still
+        print(f"    {label}cut-off endings: {n_flagged} regenerated, "
+              f"{n_flagged - len(todo)} fixed, {len(todo)} still abrupt")
+        return audios
 
     @staticmethod
     def _clear_gpu_cache():
@@ -168,7 +356,7 @@ class TTSEngine:
 
     def _estimate_max_batch_size(self, model, clone_prompt_tokens=0,
                                 ref_text_chars=0, max_text_chars=0,
-                                max_new_tokens=2048):
+                                max_new_tokens=2048, quiet=False):
         """Estimate how many sequences fit in free VRAM based on KV cache math.
 
         Uses the talker's architecture (num_layers, num_kv_heads, head_dim) to
@@ -199,18 +387,27 @@ class TTSEngine:
         text_tokens = max_text_chars // 3 if max_text_chars else 0
         total_tokens = overhead + clone_prompt_tokens + ref_text_tokens + text_tokens + max_new_tokens
 
-        # Overhead factor covers prefill activations, codec, allocator fragmentation
-        OVERHEAD_FACTOR = 2.0
-        mem_per_seq = total_tokens * kv_per_token * OVERHEAD_FACTOR
+        # Per-sequence memory measured on Qwen3-TTS 1.7B (RTX 5060 Ti 16 GB,
+        # clone voices) with the per-item codec decode from fast_codepredictor
+        # (the stock batched decode alone needed ~0.6 GB per line and pushed
+        # 16 short lines past 16 GB). Measured peaks: 24 short lines (~85
+        # chars) 6.6 GB, 16 long lines (300-520 chars) 8.5 GB. Past the VRAM
+        # the Windows driver silently spills into system RAM and the batch
+        # runs ~8x slower, so keep a generous margin.
+        mem_per_seq = int((60 + 0.4 * (max_text_chars or 0) + 0.2 * clone_prompt_tokens) * 1e6)
 
         # Available = driver-level free + PyTorch reserved-but-unallocated
         free_driver, _ = torch.cuda.mem_get_info()
         reserved_unused = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
         free_total = free_driver + reserved_unused
 
-        budget = int(free_total * 0.8)
+        # Keep ~2.5 GB aside for transient peaks (prefill, codec decode,
+        # allocator fragmentation) on top of the 20% margin.
+        budget = max(0, int(free_total * 0.8 - 2.5e9))
         max_batch = max(1, budget // mem_per_seq)
 
+        if quiet:
+            return max_batch
         print(f"VRAM estimate: {free_total / 1e9:.1f}GB free, "
               f"{total_tokens} tok/seq ({clone_prompt_tokens} prompt + "
               f"{ref_text_tokens + text_tokens} text + {max_new_tokens} gen), "
@@ -231,9 +428,16 @@ class TTSEngine:
         if not self._sub_batch_enabled or len(texts) <= 1:
             return [(0, len(texts))]
 
-        # Manual cap overrides VRAM estimate when set (take the stricter of the two)
-        if self._sub_batch_max_items > 0:
-            max_items = min(max_items, self._sub_batch_max_items) if max_items else self._sub_batch_max_items
+        # max_items may be a callable(longest_chars) -> limit, so short
+        # sub-batches are not held to the limit of the longest text.
+        limit_fn = max_items if callable(max_items) else (lambda _c, _m=max_items: _m)
+
+        def item_limit(longest_chars):
+            lim = limit_fn(longest_chars)
+            # Manual cap overrides VRAM estimate when set (take the stricter of the two)
+            if self._sub_batch_max_items > 0:
+                lim = min(lim, self._sub_batch_max_items) if lim else self._sub_batch_max_items
+            return lim
 
         sub_batches = []
         batch_start = 0
@@ -244,7 +448,8 @@ class TTSEngine:
 
             # VRAM-estimated item limit (highest priority — based on actual
             # free GPU memory and per-sequence KV cache cost)
-            if max_items is not None and (i - batch_start) >= max_items:
+            lim = item_limit(len(texts[i]))
+            if lim is not None and (i - batch_start) >= lim:
                 should_split = True
             # Ratio split: large length disparity wastes padding —
             # only split after min_size items to preserve parallelism
@@ -297,6 +502,14 @@ class TTSEngine:
             pass
         return "cpu"
 
+
+    @staticmethod
+    def _is_rocm():
+        try:
+            import torch
+            return bool(getattr(torch.version, "hip", None))
+        except ImportError:
+            return False
 
     def _enable_rocm_optimizations(self):
         """Apply ROCm-specific optimizations. No-op on NVIDIA/CPU.
@@ -469,6 +682,13 @@ class TTSEngine:
         If loading from local cache fails (e.g. incomplete snapshot), retries
         with the model ID so HF Hub can download any missing files.
         """
+        # Faster code predictor (CUDA graphs); no-op if it cannot be applied.
+        try:
+            import fast_codepredictor
+            fast_codepredictor.patch()
+        except Exception as e:
+            print(f"  [fast_cp] not applied: {e}")
+
         local_path = TTSEngine._resolve_local_model_path(model_id)
         if local_path:
             print(f"  Loading from local cache: {local_path}")
@@ -640,6 +860,10 @@ class TTSEngine:
                 if getattr(self, attr) is not None:
                     setattr(self, attr, None)
                     unloaded.append(attr)
+            if self._chatterbox is not None:
+                self._chatterbox.close()
+                self._chatterbox = None
+                unloaded.append("chatterbox")
             self._lora_adapter_path = None
             self._lora_prompt_cache.clear()
             self._clone_prompt_cache.clear()
@@ -666,22 +890,18 @@ class TTSEngine:
     def _get_clone_prompt(self, speaker, voice_config):
         """Get or create a cached voice clone prompt for a speaker."""
         voice_data = voice_config.get(speaker, {})
-        ref_audio_path = voice_data.get("ref_audio")
-        ref_text = voice_data.get("ref_text")
+        ref_audio_path, ref_text = _clone_reference(voice_data)
 
-        if not ref_audio_path or not ref_text:
-            raise ValueError(f"Clone voice for '{speaker}' missing ref_audio or ref_text")
-        # Resolve relative paths against project root (parent of app/)
-        if not os.path.isabs(ref_audio_path):
-            root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            ref_audio_path = os.path.join(root_dir, ref_audio_path)
+        if not ref_audio_path:
+            raise ValueError(f"Clone voice for '{speaker}' missing ref_audio")
         if not os.path.exists(ref_audio_path):
             raise FileNotFoundError(f"Reference audio not found for '{speaker}': {ref_audio_path}")
 
-        # Check cache — invalidate if ref_audio changed
+        # Check cache — invalidate if the reference audio or its transcript changed
+        cache_key = (ref_audio_path, ref_text)
         if speaker in self._clone_prompt_cache:
-            cached_path, cached_prompt = self._clone_prompt_cache[speaker]
-            if cached_path == ref_audio_path:
+            cached_key, cached_prompt = self._clone_prompt_cache[speaker]
+            if cached_key == cache_key:
                 return cached_prompt
             print(f"Voice changed for '{speaker}', rebuilding clone prompt...")
 
@@ -693,12 +913,22 @@ class TTSEngine:
         if audio_array.ndim > 1:
             audio_array = audio_array.mean(axis=1)
 
-        print(f"Creating clone prompt for '{speaker}'...")
-        prompt = model.create_voice_clone_prompt(
-            ref_audio=(audio_array, sample_rate),
-            ref_text=ref_text,
-        )
-        self._clone_prompt_cache[speaker] = (ref_audio_path, prompt)
+        if ref_text:
+            print(f"Creating clone prompt for '{speaker}'...")
+            prompt = model.create_voice_clone_prompt(
+                ref_audio=(audio_array, sample_rate),
+                ref_text=ref_text,
+            )
+        else:
+            # No transcript of the reference audio: clone the timbre only
+            # (speaker embedding). Less faithful than with the transcript.
+            print(f"Creating clone prompt for '{speaker}' from the voice timbre only "
+                  "(no transcript of the reference audio)...")
+            prompt = model.create_voice_clone_prompt(
+                ref_audio=(audio_array, sample_rate),
+                x_vector_only_mode=True,
+            )
+        self._clone_prompt_cache[speaker] = (cache_key, prompt)
         print(f"Clone prompt cached for '{speaker}'.")
         return prompt
 
@@ -713,6 +943,8 @@ class TTSEngine:
 
     def generate_clone_voice(self, text, speaker, voice_config, output_path):
         """Generate audio using voice cloning. Returns True on success."""
+        if self._clone_engine == "chatterbox":
+            return self._chatterbox_generate(text, speaker, voice_config, output_path)
         if self._mode == "local":
             return self._local_generate_clone(text, speaker, voice_config, output_path)
         else:
@@ -993,9 +1225,10 @@ class TTSEngine:
             results["failed"].extend(batch_results["failed"])
             self._clear_gpu_cache()
 
-        # Process clone voice chunks (batched by speaker in local mode)
+        # Process clone voice chunks (batched by speaker in local mode;
+        # one at a time with Chatterbox, which keeps its model in its own process)
         if clone_chunks:
-            if self._mode == "local":
+            if self._mode == "local" and self._clone_engine != "chatterbox":
                 batch_results = self._local_batch_clone(clone_chunks, voice_config, output_dir)
             else:
                 batch_results = {"completed": [], "failed": []}
@@ -1125,6 +1358,33 @@ class TTSEngine:
             traceback.print_exc()
             return False
 
+    def _chatterbox_generate(self, text, speaker, voice_config, output_path):
+        """Clone voice through Chatterbox Multilingual (separate process). Returns True on success."""
+        import time
+        import chatterbox_backend
+        voice_data = voice_config.get(speaker) or {}
+        ref_audio_path, _ref_text = _clone_reference(voice_data)
+        if not ref_audio_path or not os.path.exists(ref_audio_path):
+            print(f"Error: clone voice for '{speaker}' has no reference audio ({ref_audio_path})")
+            return False
+        if self._chatterbox is None:
+            python = self._chatterbox_python or chatterbox_backend.default_python()
+            device = self._device if self._device not in ("", None) else "auto"
+            self._chatterbox = chatterbox_backend.ChatterboxWorker(python, device)
+        language = chatterbox_backend.language_code(self._clone_gen_kwargs.get("language"))
+        print(f"TTS [chatterbox] generating for speaker='{speaker}', text='{text[:50]}...'")
+        t_start = time.time()
+        try:
+            res = self._chatterbox.generate(
+                text, ref_audio_path, output_path, language=language,
+                seed=int(voice_data.get("seed", -1) or -1), **self._chatterbox_settings)
+        except Exception as e:
+            print(f"Error generating Chatterbox voice for '{speaker}': {e}")
+            return False
+        gen_time = time.time() - t_start
+        print(f"TTS [chatterbox] done: {gen_time:.1f}s -> {res.get('duration', 0):.1f}s audio")
+        return True
+
     def _local_generate_clone(self, text, speaker, voice_config, output_path):
         """Generate voice-cloned audio using local Qwen3-TTS Base model."""
         try:
@@ -1148,19 +1408,23 @@ class TTSEngine:
                 torch.manual_seed(seed)
 
             t_start = time.time()
+            tts_text = self._tts_text(text)
             wavs, sr = model.generate_voice_clone(
-                text=text,
+                text=tts_text,
                 voice_clone_prompt=prompt,
                 non_streaming_mode=True,
                 max_new_tokens=2048,
+                **self._clone_gen_kwargs,
             )
-            gen_time = time.time() - t_start
 
             if wavs is None or len(wavs) == 0:
                 print(f"Error: No audio generated for: '{text[:50]}...'")
                 return False
 
             audio = np.concatenate(wavs) if len(wavs) > 1 else wavs[0]
+            audio = self._fix_abrupt_endings(model, prompt, [tts_text], [audio], sr,
+                                             **self._clone_gen_kwargs)[0]
+            gen_time = time.time() - t_start
             duration = len(audio) / sr
             rtf = duration / gen_time if gen_time > 0 else 0
             print(f"TTS [local clone] done: {gen_time:.1f}s -> {duration:.1f}s audio ({rtf:.2f}x real-time)")
@@ -1236,10 +1500,9 @@ class TTSEngine:
         self._clear_gpu_cache()
 
 
-        max_items = self._estimate_max_batch_size(
-            model, max_text_chars=len(texts[-1]),
-        )
-        sub_batches = self._build_sub_batches(texts, max_items=max_items)
+        self._estimate_max_batch_size(model, max_text_chars=len(texts[-1]))
+        sub_batches = self._build_sub_batches(
+            texts, max_items=lambda c: self._estimate_max_batch_size(model, max_text_chars=c, quiet=True))
 
         print(f"Batch [local]: generating {len(texts)} chunks ({total_text_chars} chars) "
               f"in {len(sub_batches)} sub-batch(es)...")
@@ -1335,9 +1598,13 @@ class TTSEngine:
         # Uses CustomVoice model (not Base) since warmup just needs to
         # exercise MIOpen/GPU solvers and wake the GPU from deep sleep.
         if self._warmup_needed:
-            warmup_model = self._init_local_custom()
-            print("Running batch warmup generation...")
-            self._warmup_model(warmup_model)
+            # The warmup only pre-tunes MIOpen on AMD/ROCm. On NVIDIA it would
+            # just load the CustomVoice model (~4 GB of VRAM) for nothing,
+            # shrinking the batch size of the clone/LoRA voices.
+            if self._is_rocm():
+                warmup_model = self._init_local_custom()
+                print("Running batch warmup generation...")
+                self._warmup_model(warmup_model)
             self._warmup_needed = False
 
         self._clear_gpu_cache()
@@ -1355,7 +1622,7 @@ class TTSEngine:
                     results["failed"].append((chunk["index"], str(e)))
                 continue
 
-            texts = [c["text"] for c in group]
+            texts = [self._tts_text(c["text"]) for c in group]
             indices = [c["index"] for c in group]
 
             # Sort by text length for sub-batching efficiency
@@ -1366,10 +1633,10 @@ class TTSEngine:
             # Estimate max batch size from VRAM + clone prompt overhead
             clone_tokens = prompt[0].ref_code.shape[0] if prompt[0].ref_code is not None else 0
             ref_text_chars = len(prompt[0].ref_text) if prompt[0].ref_text else 0
-            max_items = self._estimate_max_batch_size(
-                model, clone_tokens, ref_text_chars, len(texts[-1]),
-            )
-            sub_batches = self._build_sub_batches(texts, max_items=max_items)
+            self._estimate_max_batch_size(model, clone_tokens, ref_text_chars, len(texts[-1]))
+            sub_batches = self._build_sub_batches(
+                texts, max_items=lambda c, _m=model, _p=clone_tokens, _r=ref_text_chars:
+                    self._estimate_max_batch_size(_m, _p, _r, c, quiet=True))
 
             print(f"Batch [clone] speaker='{speaker}': {len(texts)} chunks "
                   f"in {len(sub_batches)} sub-batch(es)")
@@ -1388,6 +1655,7 @@ class TTSEngine:
                         voice_clone_prompt=prompt,
                         non_streaming_mode=True,
                         max_new_tokens=2048,
+                        **self._clone_gen_kwargs,
                     )
                     gen_time = time.time() - t_start
 
@@ -1396,11 +1664,15 @@ class TTSEngine:
                             results["failed"].append((idx, "Batch returned None"))
                         continue
 
+                    audios = [self._concat_audio(w) for w in wavs_list]
+                    audios = self._fix_abrupt_endings(model, prompt, sb_texts, audios, sr,
+                                                     **self._clone_gen_kwargs)
+                    gen_time = time.time() - t_start
+
                     sb_audio_duration = 0.0
-                    for wav, idx in zip(wavs_list, sb_indices):
+                    for audio, idx in zip(audios, sb_indices):
                         try:
                             output_path = os.path.join(output_dir, f"temp_batch_{idx}.wav")
-                            audio = self._concat_audio(wav)
                             self._save_wav(audio, sr, output_path)
                             results["completed"].append(idx)
                             duration = len(audio) / sr
@@ -1466,9 +1738,13 @@ class TTSEngine:
         # Uses CustomVoice model (not Base) since warmup just needs to
         # exercise MIOpen/GPU solvers and wake the GPU from deep sleep.
         if self._warmup_needed:
-            warmup_model = self._init_local_custom()
-            print("Running batch warmup generation...")
-            self._warmup_model(warmup_model)
+            # The warmup only pre-tunes MIOpen on AMD/ROCm. On NVIDIA it would
+            # just load the CustomVoice model (~4 GB of VRAM) for nothing,
+            # shrinking the batch size of the clone/LoRA voices.
+            if self._is_rocm():
+                warmup_model = self._init_local_custom()
+                print("Running batch warmup generation...")
+                self._warmup_model(warmup_model)
             self._warmup_needed = False
 
         t_total_start = time.time()
@@ -1531,10 +1807,10 @@ class TTSEngine:
             # Estimate max batch size from VRAM + clone prompt overhead
             clone_tokens = prompt[0].ref_code.shape[0] if prompt[0].ref_code is not None else 0
             ref_text_chars = len(prompt[0].ref_text) if prompt[0].ref_text else 0
-            max_items = self._estimate_max_batch_size(
-                model, clone_tokens, ref_text_chars, len(texts[-1]),
-            )
-            sub_batches = self._build_sub_batches(texts, max_items=max_items)
+            self._estimate_max_batch_size(model, clone_tokens, ref_text_chars, len(texts[-1]))
+            sub_batches = self._build_sub_batches(
+                texts, max_items=lambda c, _m=model, _p=clone_tokens, _r=ref_text_chars:
+                    self._estimate_max_batch_size(_m, _p, _r, c, quiet=True))
 
             print(f"Batch [lora] adapter='{os.path.basename(adapter_path)}': {len(texts)} chunks "
                   f"in {len(sub_batches)} sub-batch(es)")
@@ -1669,18 +1945,12 @@ class TTSEngine:
                 print(f"Warning: No voice configuration for '{speaker}'. Skipping.")
                 return False
 
-            ref_audio = voice_data.get("ref_audio")
-            ref_text = voice_data.get("ref_text")
+            ref_audio, ref_text = _clone_reference(voice_data)
             seed = int(voice_data.get("seed", -1))
 
-            if not ref_audio or not ref_text:
-                print(f"Warning: Clone voice for '{speaker}' missing ref_audio or ref_text. Skipping.")
+            if not ref_audio:
+                print(f"Warning: Clone voice for '{speaker}' missing ref_audio. Skipping.")
                 return False
-
-            # Resolve relative paths against project root
-            if not os.path.isabs(ref_audio):
-                root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-                ref_audio = os.path.join(root_dir, ref_audio)
 
             if not os.path.exists(ref_audio):
                 print(f"Warning: Reference audio not found for '{speaker}': {ref_audio}")
@@ -1693,7 +1963,7 @@ class TTSEngine:
                 ref_text,
                 text,
                 self._language,
-                False,       # use_xvector_only
+                not ref_text,  # use_xvector_only: timbre only when there is no transcript
                 "1.7B",
                 200,         # max_chunk_chars
                 0,           # chunk_gap
