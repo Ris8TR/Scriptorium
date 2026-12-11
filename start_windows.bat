@@ -65,9 +65,9 @@ if errorlevel 3 (
     exit /b 2
 )
 if errorlevel 2 (
-    call "%~dp0install_windows_rocm.bat"
+    call "%~dp0install\windows_rocm.bat"
 ) else (
-    call "%~dp0install_windows_cuda.bat"
+    call "%~dp0install\windows_cuda.bat"
 )
 set "SETUP_RC=%errorlevel%"
 rem The installers change directory: come back to app

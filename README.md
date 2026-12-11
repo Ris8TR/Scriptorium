@@ -49,7 +49,7 @@ Click a section to open it.
 
 #### 🔊 Sound
 
-- **Chatterbox Multilingual as second engine** — clone voices (voice actors, personas, clone files) can be rendered by [Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) (Resemble AI, MIT) instead of Qwen3-TTS: 23 languages, Italian included, with an expressiveness control. It runs in its own environment, installed by `install_chatterbox.bat`. See [Chatterbox](#optional-chatterbox-multilingual).
+- **Chatterbox Multilingual as second engine** — clone voices (voice actors, personas, clone files) can be rendered by [Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) (Resemble AI, MIT) instead of Qwen3-TTS: 23 languages, Italian included, with an expressiveness control. It runs in its own environment, installed by `install/chatterbox.bat`. See [Chatterbox](#optional-chatterbox-multilingual).
 - **Cut-off endings fix** — lines where Qwen3-TTS stops in the middle of the last word are detected and regenerated automatically.
 - **Faster code predictor** — a leaner decoding loop for the Qwen3-TTS code predictor, with CUDA graphs and an end-of-speech hold that keeps the model from stopping too early (`app/fast_codepredictor.py`, see [Environment variables](#environment-variables)).
 - **Batch size from text length** — the VRAM estimate for batch rendering takes the length of each sub-batch into account, so short lines are batched together and long ones are not pushed past the VRAM (on Windows that makes the driver spill into system RAM, ~8x slower).
@@ -144,7 +144,7 @@ Click a section to open it.
 | **NVIDIA** | Windows | Full support | Driver 550+ (CUDA 12.8) | Flash attention included for faster encoding |
 | **NVIDIA** | Linux | Full support | Driver 550+ (CUDA 12.8) | Flash attention + triton included |
 | **AMD** | Linux | Full support | ROCm 6.3+ | ROCm optimizations applied automatically |
-| **AMD** | Windows | Experimental (this fork) | Adrenalin 26.2.2+ | ROCm 7.2.1 for Windows, installed by `install_windows_rocm.bat` (Radeon RX 9000 and other GPUs supported by AMD's Windows PyTorch). Not tested as much as Linux |
+| **AMD** | Windows | Experimental (this fork) | Adrenalin 26.2.2+ | ROCm 7.2.1 for Windows, installed by `install/windows_rocm.bat` (Radeon RX 9000 and other GPUs supported by AMD's Windows PyTorch). Not tested as much as Linux |
 | **Apple Silicon** | macOS | CPU only | N/A | MPS acceleration is not currently supported. Functional but slow |
 | **Intel** | macOS | CPU only | N/A | |
 
@@ -164,8 +164,8 @@ Double-click `start_windows.bat` in the project folder. The first time, when `ap
 
 | Choice | Installer | Installs | Download | Disk |
 |--------|-----------|----------|----------|------|
-| 1 — NVIDIA | `install_windows_cuda.bat` | Python 3.10, PyTorch 2.7.0 CUDA 12.8, flash-attention | about 4 GB | about 8 GB |
-| 2 — AMD Radeon | `install_windows_rocm.bat` | Python 3.12, ROCm SDK 7.2.1 and PyTorch 2.9.1 for Windows (AMD wheels) | about 3 GB | about 7 GB |
+| 1 — NVIDIA | `install/windows_cuda.bat` | Python 3.10, PyTorch 2.7.0 CUDA 12.8, flash-attention | about 4 GB | about 8 GB |
+| 2 — AMD Radeon | `install/windows_rocm.bat` | Python 3.12, ROCm SDK 7.2.1 and PyTorch 2.9.1 for Windows (AMD wheels) | about 3 GB | about 7 GB |
 
 Each installer shows what it will download and asks for confirmation before starting. It then installs `app/requirements.txt` and `qwen-tts`, prints whether PyTorch sees the GPU, and removes the half-built environment if a step fails, so the next start begins again from scratch. The TTS models (about 3.5 GB each) are downloaded later, the first time you generate audio.
 
@@ -229,7 +229,7 @@ It needs other versions of `transformers` and `numpy` than Qwen3-TTS, so it gets
 
 | | |
 |---|---|
-| **Windows** | Run `install_chatterbox.bat` and pick NVIDIA (CUDA 12.8), AMD (ROCm 7.2.1, experimental) or CPU. It downloads about 4 GB (NVIDIA), asks before starting, and checks the result. |
+| **Windows** | Run `install/chatterbox.bat` and pick NVIDIA (CUDA 12.8), AMD (ROCm 7.2.1, experimental) or CPU. It downloads about 4 GB (NVIDIA), asks before starting, and checks the result. |
 | **Linux / manual** | `python3.12 -m venv app/env_chatterbox`, then in it: PyTorch for your GPU (e.g. `pip install torch==2.7.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128`), `pip install --no-deps chatterbox-tts==0.1.7`, and `pip install "numpy<2" librosa==0.11.0 s3tokenizer transformers==5.2.0 diffusers==0.29.0 "resemble-perth>=1.0.0" conformer==0.3.2 safetensors==0.5.3 spacy-pkuseg pykakasi==2.3.0 pyloudnorm omegaconf soundfile`. (`chatterbox-tts` pins PyTorch 2.6, which has no build for RTX 50 GPUs: that is why it is installed without its dependencies.) |
 | **Use it** | Setup → *Engine for cloned voices* → **Chatterbox Multilingual**. *Expressiveness* (0.25–2, default 0.5) makes delivery more emotional; *Voice guidance* (0–1, default 0.5) lower gives slower, calmer pacing. |
 
@@ -266,7 +266,7 @@ Alexandria is a **local-first** tool and has **no built-in authentication**: who
 - Never expose port 4200 to the internet. If you need remote access, put Alexandria behind your own reverse proxy with authentication and HTTPS, or use a VPN.
 - The same applies to Docker: see the note in [Option C](#option-c-docker-nvidia-gpu).
 
-How to report a vulnerability: see [SECURITY.md](SECURITY.md).
+How to report a vulnerability: see [SECURITY.md](docs/SECURITY.md).
 
 </details>
 
@@ -1223,13 +1223,17 @@ Alexandria/
 ├── voice_actors/              # Voice actor reference recordings (gitignored)
 ├── series/                    # Book series and their shared voices (gitignored)
 ├── start_windows.bat          # Windows launcher; creates app/env on the first run
-├── install_windows_cuda.bat   # Windows environment for NVIDIA GPUs (CUDA 12.8)
-├── install_windows_rocm.bat   # Windows environment for AMD GPUs (ROCm 7.2.1)
-├── install_chatterbox.bat     # Optional Chatterbox Multilingual environment (app/env_chatterbox)
+├── install/                   # Windows installers, started by start_windows.bat or by hand
+│   ├── windows_cuda.bat       # app/env for NVIDIA GPUs (CUDA 12.8)
+│   ├── windows_rocm.bat       # app/env for AMD GPUs (ROCm 7.2.1)
+│   └── chatterbox.bat         # optional Chatterbox Multilingual environment (app/env_chatterbox)
+├── docs/                      # Extra documentation
+│   ├── VOICE_REFERENCE.md     # Voice types and settings in depth
+│   ├── lora.md                # LoRA training guide
+│   └── SECURITY.md            # Security policy and how to report a vulnerability
 ├── requirements.txt           # Single install entry point (app/requirements.txt + qwen-tts)
 ├── tests/                     # Unit tests, standard library only (python -m unittest discover -s tests)
 ├── .github/workflows/ci.yml   # CI: syntax check, unit tests, requirements resolution
-├── SECURITY.md                # Security policy and how to report a vulnerability
 ├── install.js                 # Pinokio installer
 ├── start.js                   # Pinokio launcher
 ├── reset.js                   # Reset script

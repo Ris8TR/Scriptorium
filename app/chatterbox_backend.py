@@ -82,7 +82,7 @@ class ChatterboxWorker:
         if not os.path.exists(self.python):
             raise ChatterboxError(
                 f"Chatterbox is not installed: {self.python} not found. "
-                "Run install_chatterbox.bat (Windows) or see the README, Chatterbox section.")
+                "Run install\\chatterbox.bat (Windows) or see the README, Chatterbox section.")
         env = dict(os.environ)
         env["CHATTERBOX_DEVICE"] = "auto" if self.device in ("", None, "auto") else self.device
         env["PYTHONIOENCODING"] = "utf-8"

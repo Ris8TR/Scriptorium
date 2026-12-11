@@ -234,7 +234,7 @@ class TTSConfig(BaseModel):
     pause_between_speakers_ms: int = 500  # silence (ms) between different speakers during merge
     pause_same_speaker_ms: int = 250  # silence (ms) when same speaker continues during merge
     # Engine for clone voices: "qwen" (Qwen3-TTS) or "chatterbox" (Chatterbox Multilingual,
-    # installed in app/env_chatterbox by install_chatterbox.bat)
+    # installed in app/env_chatterbox by install/chatterbox.bat)
     clone_engine: str = "qwen"
     chatterbox_exaggeration: float = 0.5  # emotion intensity, 0.25 - 2
     chatterbox_cfg_weight: float = 0.5  # adherence to the reference / pacing, 0 - 1

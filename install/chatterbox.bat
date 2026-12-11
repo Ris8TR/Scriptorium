@@ -8,12 +8,14 @@ rem Setup. Exit codes: 0 = ready, 1 = failed, 2 = cancelled by the user.
 rem ---------------------------------------------------------------------------
 setlocal
 title Alexandria - setup Chatterbox
-cd /d "%~dp0app"
+set "APP_DIR=%~dp0..\app"
+for %%I in ("%APP_DIR%") do set "APP_DIR=%%~fI"
+cd /d "%APP_DIR%"
 
 set "ROCM_URL=https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1"
 
 if exist "env_chatterbox\Scripts\python.exe" (
-    echo Chatterbox is already installed in "%~dp0app\env_chatterbox".
+    echo Chatterbox is already installed in "%APP_DIR%\env_chatterbox".
     echo To reinstall it, delete that folder and run this file again.
     exit /b 1
 )
@@ -123,7 +125,7 @@ exit /b 0
 :failed
 echo.
 echo [ERROR] Setup failed: removing the incomplete environment.
-cd /d "%~dp0app"
+cd /d "%APP_DIR%"
 if exist "env_chatterbox" rmdir /s /q "env_chatterbox"
 pause
 exit /b 1

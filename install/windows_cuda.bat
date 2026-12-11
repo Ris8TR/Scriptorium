@@ -7,10 +7,12 @@ rem Exit codes: 0 = ready, 1 = failed, 2 = cancelled by the user.
 rem ---------------------------------------------------------------------------
 setlocal
 title Alexandria - setup NVIDIA (CUDA)
-cd /d "%~dp0app"
+set "APP_DIR=%~dp0..\app"
+for %%I in ("%APP_DIR%") do set "APP_DIR=%%~fI"
+cd /d "%APP_DIR%"
 
 if exist "env\Scripts\python.exe" (
-    echo The environment already exists in "%~dp0app\env".
+    echo The environment already exists in "%APP_DIR%\env".
     echo To reinstall it, delete that folder and run this file again.
     exit /b 1
 )
@@ -97,6 +99,6 @@ exit /b 0
 :failed
 echo.
 echo [ERROR] Setup failed: removing the incomplete environment.
-cd /d "%~dp0app"
+cd /d "%APP_DIR%"
 if exist "env" rmdir /s /q "env"
 exit /b 1

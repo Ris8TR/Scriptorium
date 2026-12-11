@@ -737,5 +737,5 @@
  "Lower = slower, calmer pacing": "Más baja = ritmo más lento y tranquilo",
  "Chatterbox is installed and loaded on {device}.": "Chatterbox está instalado y cargado en {device}.",
  "Chatterbox is installed: it starts with the first cloned line (the first time it downloads its model, about 3 GB).": "Chatterbox está instalado: arranca con la primera línea clonada (la primera vez descarga su modelo, unos 3 GB).",
- "Chatterbox is not installed: run install_chatterbox.bat in the project folder (or see the README), then reload this page.": "Chatterbox no está instalado: ejecuta install_chatterbox.bat en la carpeta del proyecto (o mira el README) y recarga esta página."
+ "Chatterbox is not installed: run install\\chatterbox.bat in the project folder (or see the README), then reload this page.": "Chatterbox no está instalado: ejecuta install\\chatterbox.bat en la carpeta del proyecto (o mira el README) y recarga esta página."
 };

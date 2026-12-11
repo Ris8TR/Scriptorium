@@ -37,7 +37,7 @@ pinokio.js
 pinokio.json
 torch.js
 icon.png
-lora.md
+docs/
 
 # Windows launchers and local data that must not reach the image
 *.bat
