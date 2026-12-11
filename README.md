@@ -1,65 +1,31 @@
 <div align="center">
 
-<img width="300" alt="Alexandria logo" src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" />
+<img width="260" alt="Alexandria logo" src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" />
 
 # 🏛️ Alexandria
 
-### *The library where every book finds its voice*
-
-The ancient Library of Alexandria set out to hold every book of the known world.<br>
-This one reads them aloud: it turns any novel into a **fully voiced audiobook**, with an LLM<br>
-that writes the script and a cast of AI voices — one for every character.
+**Turn any book into a fully voiced audiobook**: an LLM writes the script, AI voices read every character.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-c9a227)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12-3776AB?logo=python&logoColor=white)](#-opening-the-doors--installation)
-[![Qwen3-TTS](https://img.shields.io/badge/voices-Qwen3--TTS-8b6f47)](https://github.com/Qwen/Qwen3-TTS)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12-3776AB?logo=python&logoColor=white)](#installation)
+[![Qwen3-TTS](https://img.shields.io/badge/voices-Qwen3--TTS%20%C2%B7%20Chatterbox-8b6f47)](#features)
 [![NVIDIA CUDA](https://img.shields.io/badge/NVIDIA-CUDA%2012.8-76B900?logo=nvidia&logoColor=white)](#gpu-compatibility)
 [![AMD ROCm](https://img.shields.io/badge/AMD-ROCm-ED1C24?logo=amd&logoColor=white)](#gpu-compatibility)
 [![Interface](https://img.shields.io/badge/interface-EN%20%C2%B7%20IT%20%C2%B7%20FR%20%C2%B7%20ES%20%C2%B7%20DE-c9a227)](#languages)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/ris8tr)
 
-**[Install](#-opening-the-doors--installation)** ·
-**[What's new](#-new-wings-of-the-library--what-this-fork-adds)** ·
-**[Quick start](#-the-path-through-the-halls--quick-start)** ·
-**[Book series](#book-series-tab)** ·
-**[Troubleshooting](#-when-a-scroll-tears--troubleshooting)** ·
-**[Support](#-support-the-library--donations)**
-
 </div>
 
-<br>
-
 > [!NOTE]
-> This is a fork of [Finrandojin/alexandria-audiobook](https://github.com/Finrandojin/alexandria-audiobook), with a multilingual interface, book series, voice actors, resumable scripts and a Windows installer for NVIDIA and AMD. Everything the original does still works.
+> Fork of [Finrandojin/alexandria-audiobook](https://github.com/Finrandojin/alexandria-audiobook) with a multilingual interface, book series, EPUB chapters, voice actors, Chatterbox and a Windows installer for NVIDIA and AMD.
 
+**Getting started:** on Windows double-click `start_windows.bat` — the first time it asks for your GPU and installs everything ([details](#installation)). You also need a local LLM server such as LM Studio or Ollama ([requirements](#requirements)).
+
+Click a section to open it.
+
+<a id="whats-new"></a>
 <details>
-<summary><b>📖 Catalogue of the library</b> (table of contents)</summary>
-
-<br>
-
-| Hall | What you find there |
-|------|--------------------|
-| 🏛️ [New wings of the library](#-new-wings-of-the-library--what-this-fork-adds) | What this fork adds |
-| 🎧 [Listen and look](#-listen-and-look) | Audio sample and screenshots |
-| 📚 [The collection](#-the-collection--features) | Features |
-| 🧰 [Before you enter](#-before-you-enter--requirements) | Requirements and GPU compatibility |
-| 🗝️ [Opening the doors](#-opening-the-doors--installation) | Installation: Windows, Pinokio, Docker, pip |
-| 🛡️ [Responsible use](#-responsible-use) | Voice cloning consent and keeping the server local |
-| 🕯️ [Your first visit](#-your-first-visit--what-to-expect) | What to expect on the first launch |
-| 🧭 [The path through the halls](#-the-path-through-the-halls--quick-start) | Quick start |
-| 🖋️ [The scriptorium](#-the-scriptorium--web-interface) | Every tab of the web interface |
-| ⚡ [Performance](#-performance) | Batch settings, benchmarks, ROCm |
-| 📜 [Script format](#-script-format) and 📦 [output files](#-output-files) | What Alexandria reads and writes |
-| 🔌 [API reference](#-api-reference) | Every endpoint, with `curl` examples |
-| 🦉 [Recommended LLM models](#-recommended-llm-models) | Which models write the best scripts |
-| 🩹 [When a scroll tears](#-when-a-scroll-tears--troubleshooting) | Troubleshooting |
-| ⚙️ [Environment variables](#environment-variables), ✒️ [prompts](#-prompt-customization), 🌍 [languages](#languages) | Customization |
-| 🗂️ [Map of the archive](#-map-of-the-archive--project-structure) | Project structure |
-| ☕ [Support the library](#-support-the-library--donations) | Donations |
-
-</details>
-
-## 🏛️ New wings of the library — what this fork adds
+<summary><b>✨ What this fork adds</b> — new features compared with the original project</summary>
 
 #### 🌍 Languages
 
@@ -94,9 +60,11 @@ that writes the script and a cast of AI voices — one for every character.
 - **Windows launcher** — `start_windows.bat` starts the app and, on the first run, asks for NVIDIA or AMD and installs the environment (see [Option A](#option-a-windows-launcher-nvidia-or-amd)). AMD Radeon GPUs can use ROCm on Windows.
 - **Windows robustness** — native crashes (CUDA aborts, access violations) are written to `logs/crash.log` instead of closing the window silently; JSON saves retry when Windows reports the file as in use (antivirus, the app reading it).
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🎧 Listen and look
+<a id="sample"></a>
+<details>
+<summary><b>🎧 Sample and screenshots</b></summary>
 
 <div align="center">
 
@@ -106,9 +74,11 @@ that writes the script and a cast of AI voices — one for every character.
 
 </div>
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 📚 The collection — features
+<a id="features"></a>
+<details>
+<summary><b>📚 Features</b></summary>
 
 ### AI-Powered Pipeline
 - **Local & Cloud LLM Support** - Use any OpenAI-compatible API (LM Studio, Ollama, OpenAI, etc.)
@@ -149,9 +119,11 @@ that writes the script and a cast of AI voices — one for every character.
 - **Audacity Export** - One-click zip with per-speaker WAV tracks, LOF project file, and labels for automatic multi-track import into Audacity
 - **M4B Audiobook** - Chaptered M4B (AAC) with per-chunk or auto-detected chapter markers for audiobook players (Audiobookshelf, Apple Books, VLC, etc.)
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🧰 Before you enter — requirements
+<a id="requirements"></a>
+<details>
+<summary><b>🧰 Requirements</b> — hardware, LLM server, GPU compatibility</summary>
 
 - [Pinokio](https://pinokio.computer/), or on Windows the included `start_windows.bat` (see [Option A](#option-a-windows-launcher-nvidia-or-amd))
 - LLM server (one of the following):
@@ -180,11 +152,11 @@ that writes the script and a cast of AI voices — one for every character.
 
 > **Documentation:** For in-depth guidance on voice types, LoRA training, batch generation, and more, see the [Wiki](https://github.com/Finrandojin/alexandria-audiobook/wiki).
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🗝️ Opening the doors — installation
-
-*Every library needs a door. Pick the one that fits your machine.*
+<a id="installation"></a>
+<details>
+<summary><b>📦 Installation</b> — Windows, Pinokio, Docker, pip, Chatterbox</summary>
 
 ### Option A: Windows launcher (NVIDIA or AMD)
 
@@ -270,9 +242,11 @@ Good to know:
 - Docker images and Pinokio installs do not include it; the CI does not test it.
 - `tts.chatterbox_python` in `app/config.json` points Alexandria to a Chatterbox environment somewhere else.
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🛡️ Responsible use
+<a id="responsible-use"></a>
+<details>
+<summary><b>🛡️ Responsible use</b> — voice cloning consent, keep the server local</summary>
 
 ### Voice cloning and consent
 
@@ -294,11 +268,11 @@ Alexandria is a **local-first** tool and has **no built-in authentication**: who
 
 How to report a vulnerability: see [SECURITY.md](SECURITY.md).
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🕯️ Your first visit — what to expect
-
-*The first visit to a great library is always a little slow. Here is why.*
+<a id="first-launch"></a>
+<details>
+<summary><b>🚀 First launch</b> — what to expect the first time</summary>
 
 If this is your first time running Alexandria, read this before anything else.
 
@@ -356,9 +330,11 @@ The web UI shows high-level status, but **detailed logs are in the Pinokio termi
 
 For common issues and solutions, see [Troubleshooting](https://github.com/Finrandojin/alexandria-audiobook/wiki/Troubleshooting).
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🧭 The path through the halls — quick start
+<a id="quick-start"></a>
+<details>
+<summary><b>🧭 Quick start</b> — from a book to an audiobook in 5 steps</summary>
 
 The interface is split into a **5-step core pipeline** (green tabs, numbered) and **advanced tools** (blue tabs, unnumbered). You only need the core pipeline to produce an audiobook.
 
@@ -405,11 +381,11 @@ These tabs are for power users who want more control over voice creation:
 - **Dataset** — Build LoRA training datasets interactively, one sample at a time with audio preview
 - **Training** — Train LoRA adapters on voice datasets to create persistent voice identities that follow instruct directions
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🖋️ The scriptorium — web interface
-
-*Where the scrolls are copied, corrected and given a voice.*
+<a id="web-interface"></a>
+<details>
+<summary><b>🖥️ Web interface</b> — every tab and setting</summary>
 
 ### Setup Tab
 Configure connections to your LLM and TTS engine.
@@ -602,9 +578,11 @@ Download your completed audiobook as MP3, export as **M4B** with chapter markers
 
 > **Note:** Some Linux audiobook players (e.g. Cozy) have limited M4B support and may not detect the file. The M4B output has been tested with VLC, Haruna, and Audiobookshelf.
 
-<p align="center">— ✦ —</p>
+</details>
 
-## ⚡ Performance
+<a id="performance"></a>
+<details>
+<summary><b>⚡ Performance</b> — batch settings, benchmarks, AMD/ROCm</summary>
 
 ### Recommended Settings for Batch Generation
 
@@ -652,9 +630,11 @@ These are applied transparently and require no configuration.
 >
 > ROCm 6.x users and NVIDIA users are not affected.
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 📜 Script format
+<a id="script-format"></a>
+<details>
+<summary><b>📜 Script format</b></summary>
 
 The generated script is a JSON array with `speaker`, `text`, and `instruct` fields:
 
@@ -676,12 +656,11 @@ Vocalizations are written as real pronounceable text that the TTS speaks directl
 - Crying: "Hic... sniff..."
 - Exclamations: "Mmm...", "Hmm...", "Ugh..."
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 📦 Output files
-
+<a id="output-files"></a>
 <details>
-<summary><b>Show the files Alexandria writes</b></summary>
+<summary><b>📂 Output files</b></summary>
 
 **Final Audiobook:**
 - `cloned_audiobook.mp3` - Combined audiobook with natural pauses
@@ -720,12 +699,9 @@ Each WAV track is padded to the same total duration with silence where other spe
 
 </details>
 
-<p align="center">— ✦ —</p>
-
-## 🔌 API reference
-
+<a id="api-reference"></a>
 <details>
-<summary><b>Show every endpoint</b></summary>
+<summary><b>🔌 API reference</b> — every endpoint with curl examples</summary>
 
 Alexandria exposes a REST API for programmatic access:
 
@@ -1084,9 +1060,9 @@ curl http://127.0.0.1:4200/api/export_audacity --output audacity_export.zip
 
 </details>
 
-<p align="center">— ✦ —</p>
-
-## 🦉 Recommended LLM models
+<a id="llm-models"></a>
+<details>
+<summary><b>🤖 Recommended LLM models</b></summary>
 
 For script generation, non-thinking models work best:
 - **Qwen3-next** (80B-A3B-instruct) - Excellent JSON output and instruct directions
@@ -1098,11 +1074,11 @@ For script generation, non-thinking models work best:
 
 **Thinking models** (DeepSeek-R1, GLM4-air, etc.) can interfere with JSON output. If you must use one, add `<think>` to the **Banned Tokens** field in Setup to disable thinking mode.
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🩹 When a scroll tears — troubleshooting
-
-*Even the best-kept scrolls tear sometimes. Here is how to mend them.*
+<a id="troubleshooting"></a>
+<details>
+<summary><b>🩹 Troubleshooting</b></summary>
 
 ### Script generation fails
 - Check LLM server is running and accessible
@@ -1154,11 +1130,11 @@ Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Alex
 - The system automatically fixes common encoding issues
 - If problems persist, ensure your input text is UTF-8 encoded
 
-<p align="center">— ✦ —</p>
+</details>
 
 <a id="environment-variables"></a>
-
-## ⚙️ Environment variables
+<details>
+<summary><b>⚙️ Environment variables</b></summary>
 
 | Variable | Default | Effect |
 |----------|---------|--------|
@@ -1170,9 +1146,11 @@ Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Alex
 | `ALEXANDRIA_CP_GRAPH` | `1` | `0` turns off CUDA graphs in the faster code predictor |
 | `ALEXANDRIA_EOS_HOLD` | `3` | Frames for which the end-of-speech token is held back once the model wants it (prevents cut-off endings); `0` = off |
 
-<p align="center">— ✦ —</p>
+</details>
 
-## ✒️ Prompt customization
+<a id="prompts"></a>
+<details>
+<summary><b>✒️ Prompt customization</b></summary>
 
 LLM prompts are stored in plain-text files in `prompts/<language code>/`, split into sections by a `---SEPARATOR---` delimiter:
 
@@ -1192,22 +1170,21 @@ LLM prompts are stored in plain-text files in `prompts/<language code>/`, split 
 
 **Adding a book language:** create `prompts/<code>/default_prompts.txt` (copy `prompts/en/default_prompts.txt` and rewrite it for the dialogue conventions of the language), then add the language to `app/languages.py` (name, context labels and first-person pronouns).
 
-<p align="center">— ✦ —</p>
+</details>
 
 <a id="languages"></a>
-
-## 🌍 Languages
+<details>
+<summary><b>🌍 Interface languages</b> — translations and how to add one</summary>
 
 The interface is written in English; translations live in `app/static/locales/<code>.js` and are applied by `app/static/i18n.js`, which translates the page text, tooltips and messages (including the ones built by scripts, through keys with `{placeholders}`). Messages coming from the server use the `msg()` helper in `app/utils.py`, so the web UI can translate them as well; the log windows stay in English.
 
 To add an interface language: copy `app/static/locales/it.js` to `<code>.js`, translate the values (keep the keys and the `{placeholders}` as they are), add the `<script>` tag in `index.html` and the language to `LANGUAGES` in `i18n.js`.
 
-<p align="center">— ✦ —</p>
+</details>
 
-## 🗂️ Map of the archive — project structure
-
+<a id="project-structure"></a>
 <details>
-<summary><b>Show the project tree</b></summary>
+<summary><b>🗂️ Project structure</b></summary>
 
 ```
 Alexandria/
@@ -1263,15 +1240,11 @@ Alexandria/
 
 </details>
 
-<p align="center">— ✦ —</p>
-
-## 🏺 Acknowledgements
+## 🙏 Acknowledgements
 
 - [Finrandojin](https://github.com/Finrandojin) — author of [Alexandria](https://github.com/Finrandojin/alexandria-audiobook), the project this fork is built on
 - [Ayush Naphade](https://github.com/aayushnaphade) — Persona generation, speaker alias resolution, and contextual script review ([PR #42](https://github.com/Finrandojin/alexandria-audiobook/pull/42)). Check out his project [Lily](https://lily.rayoneai.in/) — looking forward to seeing where it goes!
 - [Michii](https://github.com/on22s) — System Health Dashboard with real-time GPU/disk monitoring ([PR #45](https://github.com/Finrandojin/alexandria-audiobook/pull/45)), cross-platform subprocess runner ([PR #46](https://github.com/Finrandojin/alexandria-audiobook/pull/46)), Voice Training Dataset Preparer tab ([PR #47](https://github.com/Finrandojin/alexandria-audiobook/pull/47))
-
-<p align="center">— ✦ —</p>
 
 ## ⚖️ License
 
@@ -1281,17 +1254,8 @@ MIT
 
 - [qwen_tts](https://github.com/Qwen/Qwen3-TTS) — Apache License 2.0, Copyright Alibaba Qwen Team
 
-<p align="center">— ✦ —</p>
+## ☕ Donations
 
-## ☕ Support the library — donations
+If Alexandria is useful to you, you can support its development on Ko-fi:
 
-<div align="center">
-
-Libraries have always lived on the generosity of their readers.<br>
-If Alexandria gave a voice to one of your books, you can support its development on Ko-fi.
-
-[![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20the%20library-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/ris8tr)
-
-[ko-fi.com/ris8tr](https://ko-fi.com/ris8tr)
-
-</div>
+[![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/ris8tr) &nbsp; [ko-fi.com/ris8tr](https://ko-fi.com/ris8tr)
