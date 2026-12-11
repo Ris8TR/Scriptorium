@@ -2,7 +2,7 @@
 
 <img width="260" alt="Alexandria logo" src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" />
 
-# 🏛️ Alexandria
+# 🏛️ Scriptorium (Alexandria)
 
 **Turn any book into a fully voiced audiobook**: an LLM writes the script, AI voices read every character.
 
