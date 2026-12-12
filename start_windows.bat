@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Alexandria Audiobook
+title Scriptorium (Alexandria)
 cd /d "%~dp0app"
 
 if not exist "env\Scripts\python.exe" (
@@ -23,7 +23,7 @@ if "%ALEXANDRIA_PORT%"=="" set ALEXANDRIA_PORT=4200
 rem If the server is already running, only open the browser instead of starting a second one
 powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort %ALEXANDRIA_PORT% -State Listen -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"
 if not errorlevel 1 (
-    echo Alexandria is already running: opening the browser.
+    echo Scriptorium is already running: opening the browser.
     start http://127.0.0.1:%ALEXANDRIA_PORT%
     timeout /t 3 >nul
     exit /b 0
@@ -32,7 +32,7 @@ if not errorlevel 1 (
 rem Hide the harmless Hugging Face warning about symlinks
 set HF_HUB_DISABLE_SYMLINKS_WARNING=1
 
-echo Starting Alexandria on http://127.0.0.1:%ALEXANDRIA_PORT% ...
+echo Starting Scriptorium on http://127.0.0.1:%ALEXANDRIA_PORT% ...
 echo Close this window or press CTRL+C to stop it.
 echo.
 
@@ -54,7 +54,7 @@ rem ---------------------------------------------------------------------------
 :create_env
 echo Python environment not found in "%~dp0app\env": it must be created once.
 echo.
-echo Which GPU should Alexandria use?
+echo Which GPU should Scriptorium use?
 echo   1 = NVIDIA  ^(CUDA^)
 echo   2 = AMD Radeon  ^(ROCm^)
 echo   3 = Cancel

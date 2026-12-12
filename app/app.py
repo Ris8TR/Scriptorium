@@ -37,7 +37,7 @@ from hf_utils import fetch_builtin_manifest, download_builtin_adapter, is_adapte
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("AlexandriaUI")
 
-app = FastAPI(title="Alexandria Audiobook")
+app = FastAPI(title="Scriptorium (Alexandria)")
 
 # Paths
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))

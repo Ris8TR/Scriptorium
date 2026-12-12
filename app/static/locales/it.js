@@ -1,4 +1,4 @@
-// Alexandria interface catalog: it. Keys are the English texts of the page
+// Scriptorium interface catalog: it. Keys are the English texts of the page
 // (see static/i18n.js). Placeholders like {n} must stay as they are.
 (window.I18N_CATALOGS = window.I18N_CATALOGS || {}).it = {
  "1. Setup": "1. Configurazione",
@@ -571,7 +571,6 @@
  "{n} chunks still to generate.": "Restano {n} blocchi da generare.",
  "{n} entries with generic names (CHARACTER, PROTAGONIST, VOICE) instead of the character's name": "{n} battute con nomi generici (PERSONAGGIO, PROTAGONISTA, VOCE) al posto del nome del personaggio",
  "{n} passages probably missing": "{n} passaggi probabilmente mancanti",
- "Alexandria Audiobook": "Alexandria Audiolibri",
  "Claude (Anthropic API, paid)": "Claude (API Anthropic, a pagamento)",
  "Max tokens (response)": "Token massimi (risposta)",
  "Voice direction": "Indicazione vocale",

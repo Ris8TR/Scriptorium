@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated API test script for Alexandria audiobook generator.
+"""Automated API test script for Scriptorium audiobook generator.
 
 Usage:
     python test_api.py                    # Quick tests only
@@ -1383,7 +1383,7 @@ def cleanup():
 def main():
     global BASE_URL, FULL_MODE
 
-    parser = argparse.ArgumentParser(description="Alexandria API test suite")
+    parser = argparse.ArgumentParser(description="Scriptorium API test suite")
     parser.add_argument("--url", default="http://127.0.0.1:4200",
                         help="Server URL (default: http://127.0.0.1:4200)")
     parser.add_argument("--full", action="store_true",
@@ -1393,7 +1393,7 @@ def main():
     BASE_URL = args.url.rstrip("/")
     FULL_MODE = args.full
 
-    print(f"Alexandria API Tests")
+    print(f"Scriptorium API Tests")
     print(f"Server: {BASE_URL}")
     print(f"Mode:   {'FULL (includes TTS/LLM tests)' if FULL_MODE else 'QUICK (no TTS/LLM)'}")
 

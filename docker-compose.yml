@@ -2,7 +2,7 @@ services:
   alexandria:
     build: .
     ports:
-      # Only this computer can open the web UI: Alexandria has no login.
+      # Only this computer can open the web UI: Scriptorium has no login.
       # To reach it from your LAN use "4200:4200" (trusted networks only).
       - "127.0.0.1:4200:4200"
     # An LLM server running on this computer (LM Studio, Ollama, llama.cpp) is reached

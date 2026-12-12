@@ -20,13 +20,13 @@ You should get a first answer within a week. Once a fix is ready the advisory is
 
 ## Security model
 
-Alexandria is a **local-first, single-user** application. It trusts whoever can reach its web server, and it is built on that assumption:
+Scriptorium is a **local-first, single-user** application. It trusts whoever can reach its web server, and it is built on that assumption:
 
 - **No authentication.** Every endpoint can be called by anyone who reaches the port. The server listens on `127.0.0.1:4200` by default (`ALEXANDRIA_HOST`, `ALEXANDRIA_PORT`); the Docker image listens on `0.0.0.0` inside the container, so the published port decides who can reach it. Exposing the server to untrusted networks without your own authenticated proxy is outside the supported model.
 - **Secrets in plain text.** LLM and Anthropic API keys entered in Setup are stored unencrypted in `app/config.json` and returned to the web UI. Protect that file and the server like the keys themselves.
 - **Uploaded files are parsed locally**: books (`.txt`, `.md`, `.epub`), reference audio, LoRA dataset ZIPs and cover images. Parsers must never write outside their target folders: ZIP extraction rejects absolute paths and `..` entries (`safe_extract_zip` in `app/utils.py`, covered by `tests/test_safe_extract.py`). Path traversal, archive bombs or code execution through an uploaded file are in scope.
 - **GPU and CPU consumers.** Script generation, TTS rendering, LoRA training and dataset building start long-running jobs and subprocesses on request. Anyone who can reach the server can keep the GPU busy; this is expected locally and one more reason not to expose it.
-- **Outbound connections** go only to the endpoints you configure (your LLM server, the Anthropic API if selected, Hugging Face for model downloads). Alexandria runs no plugin or MCP server and accepts no remote code.
+- **Outbound connections** go only to the endpoints you configure (your LLM server, the Anthropic API if selected, Hugging Face for model downloads). Scriptorium runs no plugin or MCP server and accepts no remote code.
 - **Voice data.** Reference recordings and trained adapters are personal data of the people whose voices they contain. They stay on your machine; `voice_actors/` is excluded from git.
 
 In scope: anything that breaks these boundaries — writing or reading files outside the project folders, running code through crafted input, leaking keys or files to a third party, or reaching the server from another machine when it is configured to listen only locally.

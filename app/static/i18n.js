@@ -1,5 +1,5 @@
 /*
- * Interface translations for Alexandria.
+ * Interface translations for Scriptorium.
  *
  * The page is written in English; the English text is the key of the
  * catalogs in static/locales/<lang>.js (window.I18N_CATALOGS[lang]).

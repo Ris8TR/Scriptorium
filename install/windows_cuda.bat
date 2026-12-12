@@ -1,12 +1,12 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem Alexandria: creates app\env for NVIDIA GPUs (PyTorch CUDA 12.8).
+rem Scriptorium: creates app\env for NVIDIA GPUs (PyTorch CUDA 12.8).
 rem Same steps as the Pinokio installer (install.js + torch.js, see README).
 rem start_windows.bat calls it when app\env is missing; it can also be run alone.
 rem Exit codes: 0 = ready, 1 = failed, 2 = cancelled by the user.
 rem ---------------------------------------------------------------------------
 setlocal
-title Alexandria - setup NVIDIA (CUDA)
+title Scriptorium - setup NVIDIA (CUDA)
 set "APP_DIR=%~dp0..\app"
 for %%I in ("%APP_DIR%") do set "APP_DIR=%%~fI"
 cd /d "%APP_DIR%"
@@ -19,7 +19,7 @@ if exist "env\Scripts\python.exe" (
 
 echo.
 echo ===========================================================
-echo  Alexandria setup for NVIDIA GPUs ^(CUDA 12.8^)
+echo  Scriptorium setup for NVIDIA GPUs ^(CUDA 12.8^)
 echo ===========================================================
 echo  It downloads about 4 GB now:
 echo    - PyTorch 2.7.0 CUDA 12.8 ............ about 3.4 GB
@@ -87,7 +87,7 @@ echo [4/4] Installing flash-attention ^(optional^) ...
 if errorlevel 1 (
     echo Skipped: the flash-attention wheel exists only for Python 3.10.
 ) else (
-    %PIP% https://huggingface.co/cocktailpeanut/wheels/resolve/main/flash_attn-2.8.2%%2Bcu128torch2.7-cp310-cp310-win_amd64.whl || echo Not installed: Alexandria works without it.
+    %PIP% https://huggingface.co/cocktailpeanut/wheels/resolve/main/flash_attn-2.8.2%%2Bcu128torch2.7-cp310-cp310-win_amd64.whl || echo Not installed: Scriptorium works without it.
 )
 
 echo.

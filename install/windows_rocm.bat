@@ -1,6 +1,6 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem Alexandria: creates app\env for AMD Radeon GPUs (PyTorch ROCm 7.2.1 for
+rem Scriptorium: creates app\env for AMD Radeon GPUs (PyTorch ROCm 7.2.1 for
 rem Windows, wheels from AMD: https://rocm.docs.amd.com/projects/radeon-ryzen/
 rem en/latest/docs/install/installrad/windows/install-pytorch.html).
 rem Needs Python 3.12 and the AMD Adrenalin driver 26.2.2 or newer.
@@ -8,7 +8,7 @@ rem start_windows.bat calls it when app\env is missing; it can also be run alone
 rem Exit codes: 0 = ready, 1 = failed, 2 = cancelled by the user.
 rem ---------------------------------------------------------------------------
 setlocal
-title Alexandria - setup AMD (ROCm)
+title Scriptorium - setup AMD (ROCm)
 set "APP_DIR=%~dp0..\app"
 for %%I in ("%APP_DIR%") do set "APP_DIR=%%~fI"
 cd /d "%APP_DIR%"
@@ -23,7 +23,7 @@ if exist "env\Scripts\python.exe" (
 
 echo.
 echo ===========================================================
-echo  Alexandria setup for AMD Radeon GPUs ^(ROCm 7.2.1^)
+echo  Scriptorium setup for AMD Radeon GPUs ^(ROCm 7.2.1^)
 echo ===========================================================
 echo  It downloads about 3 GB now:
 echo    - ROCm SDK for Windows ................ about 1.4 GB

@@ -1,4 +1,4 @@
-# Contributing to Alexandria
+# Contributing to Scriptorium
 
 Thanks for your interest in contributing! Here are a few guidelines to help PRs get reviewed and merged smoothly.
 
@@ -25,7 +25,7 @@ Each PR should address **one feature or fix**. Small, focused PRs are easier to 
 - If a feature needs documentation, add it alongside existing docs
 
 ### Preserve cross-platform compatibility
-Alexandria runs on Linux, Windows, and macOS. Avoid platform-specific APIs without fallbacks (e.g., `select.select()` on pipes doesn't work on Windows).
+Scriptorium runs on Linux, Windows, and macOS. Avoid platform-specific APIs without fallbacks (e.g., `select.select()` on pipes doesn't work on Windows).
 
 ### Preserve existing functionality
 - Don't add top-level imports that break startup on systems without optional dependencies (e.g., `import torch` in `app.py`)

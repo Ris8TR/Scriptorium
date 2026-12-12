@@ -1,13 +1,13 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem Alexandria: installs Chatterbox Multilingual (Resemble AI, MIT license) in
+rem Scriptorium: installs Chatterbox Multilingual (Resemble AI, MIT license) in
 rem app\env_chatterbox, a separate environment: Chatterbox needs other versions
 rem of transformers and numpy than Qwen3-TTS, so it cannot share app\env.
 rem Afterwards choose "Chatterbox Multilingual" as engine for cloned voices in
 rem Setup. Exit codes: 0 = ready, 1 = failed, 2 = cancelled by the user.
 rem ---------------------------------------------------------------------------
 setlocal
-title Alexandria - setup Chatterbox
+title Scriptorium - setup Chatterbox
 set "APP_DIR=%~dp0..\app"
 for %%I in ("%APP_DIR%") do set "APP_DIR=%%~fI"
 cd /d "%APP_DIR%"
@@ -22,7 +22,7 @@ if exist "env_chatterbox\Scripts\python.exe" (
 
 echo.
 echo ===========================================================
-echo  Chatterbox Multilingual for Alexandria
+echo  Chatterbox Multilingual for Scriptorium
 echo  23 languages, Italian included, voice cloning from a few
 echo  seconds of audio. Uses about 3.5 GB of VRAM.
 echo ===========================================================
@@ -116,7 +116,7 @@ echo [4/4] Checking the installation ...
 if errorlevel 1 goto :failed
 
 echo.
-echo Chatterbox is ready. In Alexandria open Setup and choose
+echo Chatterbox is ready. In Scriptorium open Setup and choose
 echo "Chatterbox Multilingual" as engine for cloned voices.
 echo.
 pause

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="260" alt="Alexandria logo" src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" />
+<img width="260" alt="Scriptorium logo" src="https://github.com/user-attachments/assets/fa2c36d3-a5f3-49ab-9dfe-30933359dfbd" />
 
 # 🏛️ Scriptorium (Alexandria)
 
@@ -148,7 +148,7 @@ Click a section to open it.
 | **Apple Silicon** | macOS | CPU only | N/A | MPS acceleration is not currently supported. Functional but slow |
 | **Intel** | macOS | CPU only | N/A | |
 
-> **Note:** No external TTS server is required. Alexandria includes a built-in Qwen3-TTS engine that loads models directly. Model weights are downloaded automatically on first use (~3.5 GB per model variant).
+> **Note:** No external TTS server is required. Scriptorium includes a built-in Qwen3-TTS engine that loads models directly. Model weights are downloaded automatically on first use (~3.5 GB per model variant).
 
 > **Documentation:** For in-depth guidance on voice types, LoRA training, batch generation, and more, see the [Wiki](https://github.com/Finrandojin/alexandria-audiobook/wiki).
 
@@ -173,7 +173,7 @@ Each installer shows what it will download and asks for confirmation before star
 - NVIDIA needs driver 550 or newer; AMD needs Adrenalin 26.2.2 or newer and a GPU supported by [PyTorch for ROCm on Windows](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/windows/install-pytorch.html).
 - The installers can also be run on their own. To reinstall, delete `app\env` and start again.
 
-Later starts only launch the server on `http://127.0.0.1:4200` (set `ALEXANDRIA_PORT` to change the port) and open the browser; if Alexandria is already running, the script just opens the browser.
+Later starts only launch the server on `http://127.0.0.1:4200` (set `ALEXANDRIA_PORT` to change the port) and open the browser; if Scriptorium is already running, the script just opens the browser.
 
 ### Option B: Pinokio
 
@@ -200,7 +200,7 @@ Requires [Docker](https://docs.docker.com/get-docker/) with the [NVIDIA Containe
 - Chatterbox is not included in the image.
 
 > [!WARNING]
-> The compose file publishes the port on `127.0.0.1` only, because Alexandria has no login. Change it to `"4200:4200"` only to reach it from a trusted LAN, never from the internet without your own authenticated proxy. See [Keep the library local](#keep-the-library-local).
+> The compose file publishes the port on `127.0.0.1` only, because Scriptorium has no login. Change it to `"4200:4200"` only to reach it from a trusted LAN, never from the internet without your own authenticated proxy. See [Keep the library local](#keep-the-library-local).
 
 ### Option D: Manual install with pip
 
@@ -230,7 +230,7 @@ cd app && python app.py
 
 [Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) by Resemble AI (MIT license) is a second engine for **cloned voices**: it clones a voice from a few seconds of audio and speaks 23 languages (Arabic, Chinese, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Italian, Japanese, Korean, Malay, Norwegian, Polish, Portuguese, Russian, Spanish, Swahili, Swedish, Turkish). Try it when Qwen3-TTS clones sound flat or have the wrong accent in your book's language.
 
-It needs other versions of `transformers` and `numpy` than Qwen3-TTS, so it gets **its own environment**, `app/env_chatterbox`, and runs in a separate process that Alexandria starts and stops by itself.
+It needs other versions of `transformers` and `numpy` than Qwen3-TTS, so it gets **its own environment**, `app/env_chatterbox`, and runs in a separate process that Scriptorium starts and stops by itself.
 
 | | |
 |---|---|
@@ -245,7 +245,7 @@ Good to know:
 - The book language in Setup picks Chatterbox's language. Instruct directions are ignored, as with Qwen3-TTS clones; the reference transcript (`ref.txt`) is not needed.
 - Chatterbox adds Resemble AI's inaudible [PerTh watermark](https://github.com/resemble-ai/Perth) to its audio, so it can be identified as AI-generated.
 - Docker images and Pinokio installs do not include it; the CI does not test it.
-- `tts.chatterbox_python` in `app/config.json` points Alexandria to a Chatterbox environment somewhere else.
+- `tts.chatterbox_python` in `app/config.json` points Scriptorium to a Chatterbox environment somewhere else.
 
 </details>
 
@@ -265,10 +265,10 @@ Clone **only your own voice, or the voice of someone who gave you explicit permi
 
 ### Keep the library local
 
-Alexandria is a **local-first** tool and has **no built-in authentication**: whoever can reach the web UI can upload files, read your books and scripts, run jobs on your GPU and see the API keys stored in the Setup tab.
+Scriptorium is a **local-first** tool and has **no built-in authentication**: whoever can reach the web UI can upload files, read your books and scripts, run jobs on your GPU and see the API keys stored in the Setup tab.
 
 - By default the server listens only on `127.0.0.1:4200`. Keep it that way, or open it only to a trusted LAN (`ALEXANDRIA_HOST`).
-- Never expose port 4200 to the internet. If you need remote access, put Alexandria behind your own reverse proxy with authentication and HTTPS, or use a VPN.
+- Never expose port 4200 to the internet. If you need remote access, put Scriptorium behind your own reverse proxy with authentication and HTTPS, or use a VPN.
 - The same applies to Docker: see the note in [Option C](#option-c-docker-nvidia-gpu).
 
 How to report a vulnerability: see [SECURITY.md](docs/SECURITY.md).
@@ -279,11 +279,11 @@ How to report a vulnerability: see [SECURITY.md](docs/SECURITY.md).
 <details>
 <summary><b>🚀 First launch</b> — what to expect the first time</summary>
 
-If this is your first time running Alexandria, read this before anything else.
+If this is your first time running Scriptorium, read this before anything else.
 
 ### 1. You Need an LLM Server Running First
 
-Alexandria does **not** include an LLM — it connects to one over an API. Before generating a script, you must have one of these running:
+Scriptorium does **not** include an LLM — it connects to one over an API. Before generating a script, you must have one of these running:
 
 | Server | Default URL | Install |
 |--------|-------------|---------|
@@ -557,7 +557,7 @@ Fine-tune your audiobook before export:
 
 ### Render Modes
 
-Alexandria offers two methods for batch rendering audio:
+Scriptorium offers two methods for batch rendering audio:
 
 #### Render Pending (Standard)
 The default rendering mode. Sends individual TTS calls in parallel using the configured worker count.
@@ -614,7 +614,7 @@ A 273-chunk audiobook (~54 minutes of audio) generates in approximately 16 minut
 
 > **Linux only.** AMD GPU acceleration requires ROCm 6.3+ on Linux. AMD GPUs on Windows run in CPU mode — see [GPU Compatibility](#gpu-compatibility).
 
-Alexandria automatically applies ROCm-specific optimizations when running on AMD GPUs:
+Scriptorium automatically applies ROCm-specific optimizations when running on AMD GPUs:
 - **MIOpen fast-find mode** - Prevents workspace allocation failures that cause slow GEMM fallback
 - **Triton AMD flash attention** - Enables native flash attention for the whisper encoder
 - **triton_key compatibility shim** - Fixes `torch.compile` on pytorch-triton-rocm
@@ -627,7 +627,7 @@ These are applied transparently and require no configuration.
 > echo 5 | sudo tee /sys/class/drm/card1/device/pp_power_profile_mode
 > ```
 >
-> This needs to be run once per boot (it does not persist across reboots). You can add it to your system startup or run it manually before launching Alexandria. To verify it's active, check for `COMPUTE*` in the output of:
+> This needs to be run once per boot (it does not persist across reboots). You can add it to your system startup or run it manually before launching Scriptorium. To verify it's active, check for `COMPUTE*` in the output of:
 >
 > ```bash
 > cat /sys/class/drm/card1/device/pp_power_profile_mode
@@ -708,7 +708,7 @@ Each WAV track is padded to the same total duration with silence where other spe
 <details>
 <summary><b>🔌 API reference</b> — every endpoint with curl examples</summary>
 
-Alexandria exposes a REST API for programmatic access:
+Scriptorium exposes a REST API for programmatic access:
 
 ### Configuration
 ```bash
@@ -1124,7 +1124,7 @@ A native error (CUDA abort, access violation) kills Python before it can print a
 - Try `device: cpu` as a fallback (much slower)
 
 ### Broken or tiny MP3 files (428 bytes)
-Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Alexandria now detects this and automatically falls back to WAV, but if you want MP3 output:
+Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Scriptorium now detects this and automatically falls back to WAV, but if you want MP3 output:
 - Install ffmpeg with MP3 support: `conda install -c conda-forge ffmpeg`
 - Or remove conda's ffmpeg to use your system one: `conda remove ffmpeg`
 - Verify with: `ffmpeg -encoders 2>/dev/null | grep mp3`
@@ -1147,7 +1147,7 @@ Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Alex
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `ALEXANDRIA_PORT` | `4200` | Port of the web UI |
-| `ALEXANDRIA_HOST` | `127.0.0.1` | Address the server listens on. Keep it local: Alexandria has no login (see [Keep the library local](#keep-the-library-local)) |
+| `ALEXANDRIA_HOST` | `127.0.0.1` | Address the server listens on. Keep it local: Scriptorium has no login (see [Keep the library local](#keep-the-library-local)) |
 | `ANTHROPIC_API_KEY` | — | API key for Claude, used when the Setup field is empty |
 | `MINIMAX_API_KEY` | — | API key for MiniMax, used when the Setup field is empty |
 | `ALEXANDRIA_FAST_CP` | `1` | `0` turns off the faster code predictor and uses the stock qwen-tts loop |
@@ -1195,7 +1195,7 @@ To add an interface language: copy `app/static/locales/it.js` to `<code>.js`, tr
 <summary><b>🗂️ Project structure</b></summary>
 
 ```
-Alexandria/
+alexandria-audiobook/
 ├── app/
 │   ├── app.py                 # FastAPI server
 │   ├── tts.py                 # TTS engine (local + external backends)
@@ -1268,6 +1268,6 @@ MIT
 
 ## ☕ Donations
 
-If Alexandria is useful to you, you can support its development on Ko-fi:
+If Scriptorium is useful to you, you can support its development on Ko-fi:
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/ris8tr) &nbsp; [ko-fi.com/ris8tr](https://ko-fi.com/ris8tr)

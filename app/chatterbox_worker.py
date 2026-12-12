@@ -1,7 +1,7 @@
 """Chatterbox Multilingual worker: runs in its own virtual environment (app/env_chatterbox).
 
 Chatterbox needs other versions of transformers and numpy than Qwen3-TTS, so it
-cannot share app/env. Alexandria starts this script with the Python of the
+cannot share app/env. Scriptorium starts this script with the Python of the
 Chatterbox environment (see chatterbox_backend.py) and talks to it with one JSON
 object per line:
 
@@ -14,7 +14,7 @@ object per line:
 
 The first line on stdout is {"ready": true, "device": ..., "sample_rate": ...}
 once the model is loaded. Everything else the libraries print goes to stderr.
-Imports nothing from Alexandria.
+Imports nothing from Scriptorium.
 """
 import json
 import os
