@@ -1268,6 +1268,6 @@ MIT
 
 ## ☕ Donations
 
-If Alexandria is useful to you, you can support its development on Ko-fi:
+If this is useful to you, you can support its development on Ko-fi:
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/ris8tr) &nbsp; [ko-fi.com/ris8tr](https://ko-fi.com/ris8tr)
