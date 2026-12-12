@@ -36,7 +36,6 @@ update.js
 pinokio.js
 pinokio.json
 torch.js
-icon.png
 docs/
 
 # Windows launchers and local data that must not reach the image
@@ -45,3 +44,8 @@ voice_actors/
 Voci/
 script_progress.json
 voice_assign_cache.json
+series/
+persona_refs/
+preparer_output/
+m4b_cover.jpg
+data/

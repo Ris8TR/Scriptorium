@@ -192,10 +192,15 @@ cd alexandria-audiobook
 docker compose up --build
 ```
 
-Requires [Docker](https://docs.docker.com/get-docker/) with the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html). The web UI is available at `http://localhost:4200`. TTS models download on first use and are cached in a Docker volume. User data (uploads, voice configs, trained LoRA adapters, audio output) persists via bind mounts to the project directory.
+Requires [Docker](https://docs.docker.com/get-docker/) with the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) (NVIDIA GPUs only). The web UI opens at `http://localhost:4200`. TTS models download on first use and are cached in a Docker volume.
+
+- **LLM server on the same computer**: in Setup use `http://host.docker.internal:<port>/v1` as Base URL (for example `:1234` for LM Studio, `:11434` for Ollama). `localhost` inside the container is the container itself.
+- **Your files** live in `data/` next to `docker-compose.yml` and survive rebuilds: uploaded books, saved scripts, book series, voice actors (`data/voice_actors/<actor>/<voice>/ref.wav`), designed and clone voices, LoRA models and datasets, settings, voicelines and `crash.log`.
+- **The script you are working on** (current script, voices, Editor chunks) and the merged audiobook stay inside the container: save the script in *Saved scripts* and download the audiobook before rebuilding the image.
+- Chatterbox is not included in the image.
 
 > [!WARNING]
-> Inside the container the server listens on `0.0.0.0`, and `"4200:4200"` in `docker-compose.yml` publishes it on every network interface of the host. Alexandria has no login: on a machine reachable from other networks change the mapping to `"127.0.0.1:4200:4200"`, or put the container behind your own authenticated proxy. See [Keep the library local](#keep-the-library-local).
+> The compose file publishes the port on `127.0.0.1` only, because Alexandria has no login. Change it to `"4200:4200"` only to reach it from a trusted LAN, never from the internet without your own authenticated proxy. See [Keep the library local](#keep-the-library-local).
 
 ### Option D: Manual install with pip
 

@@ -2,7 +2,13 @@ services:
   alexandria:
     build: .
     ports:
-      - "4200:4200"
+      # Only this computer can open the web UI: Alexandria has no login.
+      # To reach it from your LAN use "4200:4200" (trusted networks only).
+      - "127.0.0.1:4200:4200"
+    # An LLM server running on this computer (LM Studio, Ollama, llama.cpp) is reached
+    # from the container as http://host.docker.internal:<port>/v1 (Setup > Base URL).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       # Store WebUI settings on a mounted volume so they survive container restarts
       - ALEXANDRIA_CONFIG_PATH=/alexandria/config/config.json
@@ -17,6 +23,12 @@ services:
       - ./data/lora_datasets:/alexandria/lora_datasets
       - ./data/dataset_builder:/alexandria/dataset_builder
       - ./data/scripts:/alexandria/scripts
+      # Book series and their shared voices
+      - ./data/series:/alexandria/series
+      # Voice actors: put the recordings in data/voice_actors/<actor>/<voice>/ref.wav
+      - ./data/voice_actors:/alexandria/voice_actors
+      # crash.log of native errors (CUDA aborts)
+      - ./data/logs:/alexandria/logs
       # Persist WebUI settings (OpenAI endpoint, prompts, TTS mode, etc.)
       - ./data/config:/alexandria/config
       # Persist audiobook output

@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ /alexandria/app/
 COPY prompts/ /alexandria/prompts/
 COPY builtin_lora/ /alexandria/builtin_lora/
+COPY icon.png /alexandria/icon.png
 
 # Create directories for runtime data
 RUN mkdir -p /alexandria/scripts \
@@ -24,6 +25,9 @@ RUN mkdir -p /alexandria/scripts \
     /alexandria/lora_models \
     /alexandria/lora_datasets \
     /alexandria/dataset_builder \
+    /alexandria/series \
+    /alexandria/voice_actors \
+    /alexandria/logs \
     /alexandria/app/uploads
 
 # Bind to 0.0.0.0 inside the container
