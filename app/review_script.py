@@ -6,8 +6,22 @@ import argparse
 from openai import OpenAI
 import languages
 import prompt_library
-from utils import apply_llm_thinking, reasoning_text
-from generate_script import clean_json_string, repair_json_array, salvage_json_entries
+import time
+
+import script_progress as sp
+from utils import apply_llm_thinking, reasoning_text, atomic_json_write, msg, msg_text
+from generate_script import clean_json_string, repair_json_array, salvage_json_entries, sanitize_speakers
+
+# A reviewed batch must keep at least this share of the original words (the
+# same words, not only as many of them).
+REVIEW_MIN_COVERAGE = 0.90
+# Narrator text not found in the original is tolerated up to this many characters:
+# the review may rephrase the actions it extracts from dialogue tags.
+REVIEW_MAX_REWRITTEN_CHARS = 200
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+# Batch-by-batch state of the current/last review, read by the web UI.
+REVIEW_PROGRESS_PATH = os.path.join(ROOT_DIR, "review_progress.json")
 
 
 def _is_section_break(text):
@@ -239,6 +253,159 @@ def check_text_loss(original_entries, corrected_entries, threshold=0.95, upper_b
     return passed, orig_joined, corr_joined, ratio
 
 
+def load_book_text(root):
+    """Lower-cased text of the book the script comes from, or None.
+
+    Used to tell real characters from invented speaker names. Taken from the
+    file loaded in the Script tab (state.json), else from script_progress.json.
+    """
+    try:
+        with open(os.path.join(root, "state.json"), "r", encoding="utf-8") as f:
+            path = json.load(f).get("input_file_path") or ""
+        if path and os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read().lower()
+    except (OSError, ValueError):
+        pass
+    progress = sp.load_progress(sp.progress_path(root))
+    if progress:
+        return "\n\n".join(ch.get("source_text", "") for ch in progress["chunks"]).lower()
+    return None
+
+
+def validate_batch(original, corrected, book_text_lower):
+    """Apply the checks of script generation to a reviewed batch.
+
+    Gives invented or generic speakers to NARRATOR, then refuses the batch when
+    entries are malformed, original words are missing or the narrator text was
+    rewritten. Returns (reason or None, replaced labels, coverage, narration
+    changed share); the reason is a translatable message (utils.msg).
+    """
+    for e in corrected:
+        if not isinstance(e, dict) or not str(e.get("text", "")).strip():
+            return msg("An entry has no text"), {}, None, None
+        e["speaker"] = str(e.get("speaker") or "NARRATOR").strip() or "NARRATOR"
+        e["instruct"] = e.get("instruct") or "Neutral, even narration."
+    replaced = sanitize_speakers(corrected, book_text_lower)
+    original_text = "\n\n".join(str(e.get("text", "")) for e in original)
+    coverage, _ = sp.analyze_coverage(original_text, corrected)
+    changed_share, _ = sp.analyze_narration(original_text, corrected)
+    if coverage < REVIEW_MIN_COVERAGE:
+        return (msg("Only {pct}% of the original words are still there", pct=round(coverage * 100)),
+                replaced, coverage, changed_share)
+    narrator_chars = sum(len(str(e.get("text", ""))) for e in corrected if e["speaker"] == "NARRATOR")
+    if changed_share > sp.NARRATION_CHANGED_THRESHOLD and changed_share * narrator_chars > REVIEW_MAX_REWRITTEN_CHARS:
+        return (msg("Narration rewritten: {pct}% of the narrator text does not match the original "
+                    "(person or words changed)", pct=round(changed_share * 100)),
+                replaced, coverage, changed_share)
+    return None, replaced, coverage, changed_share
+
+
+class ReviewProgress:
+    """review_progress.json: one record per batch, saved after every batch.
+
+    Batch status: pending, done (corrections accepted), kept (the answer was
+    refused by the checks, original entries kept), failed (no usable answer
+    from the LLM, original entries kept).
+    """
+
+    def __init__(self, batches, mode, window):
+        now = time.time()
+        self.data = {
+            "status": "running", "mode": mode, "context_window": window,
+            "started_at": now, "updated_at": now,
+            "entries_in": sum(len(b) for b in batches), "entries_out": None,
+            "batches": [{"index": i, "status": "pending", "entries_in": len(b)} for i, b in enumerate(batches, 1)],
+        }
+        self.save()
+
+    def save(self):
+        self.data["updated_at"] = time.time()
+        try:
+            atomic_json_write(self.data, REVIEW_PROGRESS_PATH)
+        except OSError as e:
+            print(f"  (could not save review progress: {e})")
+
+    def record(self, index, status, **fields):
+        batch = self.data["batches"][index - 1]
+        batch.update(status=status, **fields)
+        self.save()
+
+    def finish(self, status, entries_out=None):
+        self.data["status"] = status
+        self.data["entries_out"] = entries_out
+        self.save()
+
+
+def review_one_batch(batch_index, batch, corrected, book_text_lower, total_stats, progress, upper_bound):
+    """Check one reviewed batch, update the stats and the progress file.
+
+    Returns the entries to keep: the corrected ones, or the original batch when
+    the LLM gave no usable answer or the answer failed a check.
+    """
+    if corrected is None:
+        print(f"  FAILED — keeping original entries for batch {batch_index}")
+        total_stats["batches_failed"] += 1
+        progress.record(batch_index, "failed", reason=msg("No usable answer from the LLM"), entries_out=len(batch))
+        return batch
+
+    passed, orig_text, corr_text, ratio = check_text_loss(batch, corrected, threshold=0.95, upper_bound=upper_bound)
+    if not passed:
+        print(f"  WARNING: Text length mismatch (loss or gain)! Word ratio: {ratio:.2f} "
+              f"(acceptable range: 0.95-{upper_bound:.2f})")
+        print(f"  Original words: {len(orig_text.split())}, Corrected words: {len(corr_text.split())}")
+        print(f"  Keeping original entries for batch {batch_index} to prevent data corruption.")
+        total_stats["batches_failed"] += 1
+        progress.record(batch_index, "kept", entries_out=len(batch), word_ratio=round(ratio, 3),
+                        reason=msg("Text length changed too much: {pct}% of the original words",
+                                   pct=round(ratio * 100)))
+        return batch
+
+    # Same checks as script generation (speakers, missing words, rewritten narration)
+    problem, replaced, coverage, narration_changed = validate_batch(batch, corrected, book_text_lower)
+    if problem:
+        print(f"  WARNING: {msg_text(problem)}. Keeping original entries for batch {batch_index}.")
+        total_stats["batches_failed"] += 1
+        progress.record(batch_index, "kept", entries_out=len(batch), reason=problem, coverage=coverage,
+                        narration_changed=narration_changed, word_ratio=round(ratio, 3))
+        return batch
+    report_replaced(replaced)
+
+    stats = diff_entries(batch, corrected)
+    entry_diff = len(corrected) - len(batch)
+    if entry_diff > 0:
+        total_stats["entries_added"] += entry_diff
+    elif entry_diff < 0:
+        total_stats["entries_removed"] += abs(entry_diff)
+    total_stats["text_changed"] += stats["text_changed"]
+    total_stats["speaker_changed"] += stats["speaker_changed"]
+    total_stats["instruct_changed"] += stats["instruct_changed"]
+
+    changes = stats["text_changed"] + stats["speaker_changed"] + stats["instruct_changed"]
+    if changes > 0 or entry_diff != 0:
+        print(f"  Changes: {stats['text_changed']} text, {stats['speaker_changed']} speaker, "
+              f"{stats['instruct_changed']} instruct", end="")
+        if entry_diff > 0:
+            print(f", +{entry_diff} entries (splits)")
+        elif entry_diff < 0:
+            print(f", {entry_diff} entries (merges)")
+        else:
+            print()
+    else:
+        print("  No changes")
+    progress.record(batch_index, "done", entries_out=len(corrected), coverage=coverage,
+                    narration_changed=narration_changed, word_ratio=round(ratio, 3),
+                    text_changed=stats["text_changed"], speaker_changed=stats["speaker_changed"],
+                    instruct_changed=stats["instruct_changed"], replaced=replaced)
+    return corrected
+
+
+def report_replaced(replaced):
+    if replaced:
+        print("  Speakers that are not characters of the book, given to NARRATOR: "
+              + ", ".join(f"{k} ({v})" for k, v in replaced.items()))
+
+
 def diff_entries(original, corrected):
     """Compare original and corrected entries, return a summary dict."""
     stats = {
@@ -335,6 +502,10 @@ def main():
     client = apply_llm_thinking(OpenAI(base_url=base_url, api_key=api_key), llm_thinking)
     print(f"LLM thinking: {'on' if llm_thinking else 'off'}")
 
+    book_text_lower = load_book_text(os.path.join(os.path.dirname(__file__), ".."))
+    if book_text_lower is None:
+        print("Book text not found: only generic speaker labels (ME, PROTAGONIST...) will be checked")
+
     all_corrected = []
     total_stats = {
         "text_changed": 0,
@@ -345,36 +516,41 @@ def main():
         "batches_failed": 0,
     }
 
-    if args.context_window and args.context_window > 0:
-        window = max(1, args.context_window)
-        total_batches = max(1, (len(entries) + batch_size - 1) // batch_size)
+    batches = [entries[i:i + batch_size] for i in range(0, len(entries), batch_size)]
+    total_batches = max(1, len(batches))
+    contextual = bool(args.context_window and args.context_window > 0)
+    window = max(1, args.context_window) if contextual else 0
+    progress = ReviewProgress(batches, "contextual" if contextual else "standard", window)
+    if contextual:
         print(f"Contextual review mode enabled: batching ~{batch_size} entries per LLM call with +/-{window} neighbors")
+    else:
+        print(f"Split into {total_batches} batches of ~{batch_size} entries")
 
-        previous_tail = None
-        for batch_index, start in enumerate(range(0, len(entries), batch_size), 1):
-            end = min(len(entries), start + batch_size)
-            batch = entries[start:end]
-            before = entries[max(0, start - window):start]
-            after = entries[end:min(len(entries), end + window)]
-
+    previous_tail = None
+    try:
+        for batch_index, batch in enumerate(batches, 1):
+            start = (batch_index - 1) * batch_size
+            end = start + len(batch)
             print(f"\nReviewing batch {batch_index}/{total_batches} ({len(batch)} entries)...")
 
-            contextual_lines = [
-                review_labels["intro"],
-                review_labels["target"],
-                review_labels["only_target"],
-            ]
-            if before:
-                contextual_lines.append(review_labels["before"])
-                contextual_lines.extend(json.dumps(e, ensure_ascii=False) for e in before)
-            if after:
-                contextual_lines.append(review_labels["after"])
-                contextual_lines.extend(json.dumps(e, ensure_ascii=False) for e in after)
+            source_context = None
+            if contextual:
+                before = entries[max(0, start - window):start]
+                after = entries[end:min(len(entries), end + window)]
+                contextual_lines = [review_labels["intro"], review_labels["target"], review_labels["only_target"]]
+                if before:
+                    contextual_lines.append(review_labels["before"])
+                    contextual_lines.extend(json.dumps(e, ensure_ascii=False) for e in before)
+                if after:
+                    contextual_lines.append(review_labels["after"])
+                    contextual_lines.extend(json.dumps(e, ensure_ascii=False) for e in after)
+                source_context = "\n".join(contextual_lines)
 
             corrected = review_batch(
                 client, model_name, batch, batch_index, total_batches,
-                previous_tail=None,  # contextual mode uses explicit before/after window instead
-                source_context="\n".join(contextual_lines),
+                # contextual mode uses the explicit before/after window instead
+                previous_tail=None if contextual else previous_tail,
+                source_context=source_context,
                 system_prompt=review_sys,
                 user_prompt_template=review_usr,
                 max_tokens=max_tokens,
@@ -386,125 +562,13 @@ def main():
                 banned_tokens=banned_tokens,
                 language=language,
             )
-
-            if corrected is None:
-                print(f"  FAILED — keeping original entries for batch {batch_index}")
-                all_corrected.extend(batch)
-                total_stats["batches_failed"] += 1
-                previous_tail = batch[-2:] if len(batch) >= 2 else batch
-                continue
-
-            passed, orig_text, corr_text, ratio = check_text_loss(batch, corrected, threshold=0.95, upper_bound=1.15)
-            if not passed:
-                print(f"  WARNING: Text length mismatch (loss or gain)! Word ratio: {ratio:.2f} (acceptable range: 0.95-1.15)")
-                print(f"  Original words: {len(orig_text.split())}, Corrected words: {len(corr_text.split())}")
-                print(f"  Keeping original entries for batch {batch_index} to prevent data corruption.")
-                all_corrected.extend(batch)
-                total_stats["batches_failed"] += 1
-                previous_tail = batch[-2:] if len(batch) >= 2 else batch
-                continue
-
-            stats = diff_entries(batch, corrected)
-            entry_diff = len(corrected) - len(batch)
-
-            if entry_diff > 0:
-                total_stats["entries_added"] += entry_diff
-            elif entry_diff < 0:
-                total_stats["entries_removed"] += abs(entry_diff)
-
-            total_stats["text_changed"] += stats["text_changed"]
-            total_stats["speaker_changed"] += stats["speaker_changed"]
-            total_stats["instruct_changed"] += stats["instruct_changed"]
-
-            changes = stats["text_changed"] + stats["speaker_changed"] + stats["instruct_changed"]
-            if changes > 0 or entry_diff != 0:
-                print(f"  Changes: {stats['text_changed']} text, {stats['speaker_changed']} speaker, {stats['instruct_changed']} instruct", end="")
-                if entry_diff > 0:
-                    print(f", +{entry_diff} entries (split)")
-                elif entry_diff < 0:
-                    print(f", {entry_diff} entries (merge)")
-                else:
-                    print()
-            else:
-                print("  No changes")
-
-            all_corrected.extend(corrected)
-            previous_tail = corrected[-2:] if len(corrected) >= 2 else corrected
-    else:
-        # Split entries into batches
-        batches = []
-        for i in range(0, len(entries), batch_size):
-            batches.append(entries[i:i + batch_size])
-
-        total_batches = len(batches)
-        print(f"Split into {total_batches} batches of ~{batch_size} entries")
-
-        previous_tail = None
-
-        for i, batch in enumerate(batches, 1):
-            print(f"\nReviewing batch {i}/{total_batches} ({len(batch)} entries)...")
-
-            corrected = review_batch(
-                client, model_name, batch, i, total_batches,
-                previous_tail=previous_tail,
-                source_context=None,  # Mode 2: would pass source text chunk here
-                system_prompt=review_sys,
-                user_prompt_template=review_usr,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                top_p=top_p,
-                top_k=top_k,
-                min_p=min_p,
-                presence_penalty=presence_penalty,
-                banned_tokens=banned_tokens,
-                language=language,
-            )
-
-            if corrected is None:
-                print(f"  FAILED — keeping original entries for batch {i}")
-                all_corrected.extend(batch)
-                total_stats["batches_failed"] += 1
-                previous_tail = batch[-2:] if len(batch) >= 2 else batch
-                continue
-
-            # Text-loss safety check
-            passed, orig_text, corr_text, ratio = check_text_loss(batch, corrected)
-            if not passed:
-                print(f"  WARNING: Text length mismatch (loss or gain)! Word ratio: {ratio:.2f} (acceptable range: 0.95-1.05)")
-                print(f"  Original words: {len(orig_text.split())}, Corrected words: {len(corr_text.split())}")
-                print(f"  Keeping original entries for batch {i} to prevent data corruption.")
-                all_corrected.extend(batch)
-                total_stats["batches_failed"] += 1
-                previous_tail = batch[-2:] if len(batch) >= 2 else batch
-                continue
-
-            # Diff stats
-            stats = diff_entries(batch, corrected)
-            entry_diff = len(corrected) - len(batch)
-
-            if entry_diff > 0:
-                total_stats["entries_added"] += entry_diff
-            elif entry_diff < 0:
-                total_stats["entries_removed"] += abs(entry_diff)
-
-            total_stats["text_changed"] += stats["text_changed"]
-            total_stats["speaker_changed"] += stats["speaker_changed"]
-            total_stats["instruct_changed"] += stats["instruct_changed"]
-
-            changes = stats["text_changed"] + stats["speaker_changed"] + stats["instruct_changed"]
-            if changes > 0 or entry_diff != 0:
-                print(f"  Changes: {stats['text_changed']} text, {stats['speaker_changed']} speaker, {stats['instruct_changed']} instruct", end="")
-                if entry_diff > 0:
-                    print(f", +{entry_diff} entries (splits)")
-                elif entry_diff < 0:
-                    print(f", {entry_diff} entries (merges)")
-                else:
-                    print()
-            else:
-                print(f"  No changes")
-
-            all_corrected.extend(corrected)
-            previous_tail = corrected[-2:] if len(corrected) >= 2 else corrected
+            kept = review_one_batch(batch_index, batch, corrected, book_text_lower, total_stats, progress,
+                                    upper_bound=1.15 if contextual else 1.05)
+            all_corrected.extend(kept)
+            previous_tail = kept[-2:] if len(kept) >= 2 else kept
+    except BaseException:
+        progress.finish("interrupted")
+        raise
 
     # Post-processing: merge consecutive NARRATOR entries with same instruct
     merge_narrators_enabled = generation_config.get("merge_narrators", False)
@@ -552,6 +616,7 @@ def main():
         print(f"Fixed {total_changes} issues across {total_batches} batches.")
 
     print(f"Output saved to: {script_path}")
+    progress.finish("completed", entries_out=len(all_corrected))
     print("Task review completed successfully.")
 
 

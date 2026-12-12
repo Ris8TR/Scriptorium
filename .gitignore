@@ -101,3 +101,6 @@ listening_tests/
 
 # Book series (shared voices of several scripts)
 series/
+
+# Script review progress (written by review_script.py)
+review_progress.json

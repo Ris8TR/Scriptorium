@@ -258,7 +258,8 @@ def sanitize_speakers(entries, book_text_lower):
     "PROTAGONIST"...) or when none of the words of the name appear anywhere in
     the book: the LLM made it up or copied it from the prompt examples (MARCO).
     Better a line read by the narrator than a line with the wrong voice.
-    Returns {replaced label: number of lines}.
+    With ``book_text_lower`` None (book text not available) only the generic
+    labels are replaced. Returns {replaced label: number of lines}.
     """
     replaced = {}
     verdicts = {}
@@ -273,7 +274,7 @@ def sanitize_speakers(entries, book_text_lower):
             else:
                 words = [w for w in re.findall(r"[^\W\d_]{3,}", name.lower())
                          if w not in languages.NAME_STOPWORDS]
-                verdicts[name] = not words or any(
+                verdicts[name] = book_text_lower is None or not words or any(
                     re.search(r"\b" + re.escape(w) + r"\b", book_text_lower) for w in words)
         if not verdicts[name]:
             replaced[name] = replaced.get(name, 0) + 1

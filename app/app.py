@@ -835,6 +835,25 @@ async def get_script_progress():
     return data
 
 
+@app.get("/api/review_progress")
+async def get_review_progress():
+    """Batch-by-batch state of the current/last script review (review_progress.json)."""
+    running = process_state["review"]["running"]
+    path = os.path.join(ROOT_DIR, "review_progress.json")
+    if not os.path.exists(path):
+        return {"exists": False, "running": running}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {"exists": False, "running": running}
+    if data.get("status") == "running" and not running:
+        data["status"] = "interrupted"  # the process ended without saving its final state
+    data["exists"] = True
+    data["running"] = running
+    return data
+
+
 @app.get("/api/script_progress/chunk/{index}")
 async def get_script_progress_chunk(index: int):
     """Full detail of one chunk: source text, generated entries, missing passages."""

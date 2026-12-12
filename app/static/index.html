@@ -590,6 +590,37 @@
                 </div>
             </div>
 
+            <!-- Script review progress (saved batch by batch) -->
+            <div class="card" id="review-progress-card" style="display:none;">
+                <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <h5 class="m-0"><i class="fas fa-check-double me-2"></i>Review progress</h5>
+                    <span id="rp-status-badge" class="badge bg-secondary"></span>
+                </div>
+                <div class="card-body">
+                    <div id="rp-summary" class="mb-2 small"></div>
+                    <div class="progress mb-2" style="height: 22px;" title="Green: corrections applied · Yellow: refused by the checks · Red: no answer from the LLM · Grey: to review">
+                        <div id="rp-bar-done" class="progress-bar bg-success" style="width:0%"></div>
+                        <div id="rp-bar-kept" class="progress-bar bg-warning text-dark" style="width:0%"></div>
+                        <div id="rp-bar-failed" class="progress-bar bg-danger" style="width:0%"></div>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 mb-2 small flex-wrap">
+                        <span class="text-muted">Show:</span>
+                        <select id="rp-filter" class="form-select form-select-sm" style="width:auto;" onchange="renderReviewProgress()">
+                            <option value="all">All batches</option>
+                            <option value="problems">Only batches kept as they were</option>
+                        </select>
+                    </div>
+                    <div id="rp-batches" class="border rounded bg-body" style="max-height: 420px; overflow-y: auto;"></div>
+                    <div class="form-text">
+                        Every reviewed batch goes through the same checks as script generation: speakers that are not characters of the book are read by the narrator, and a batch that lost original words or rewrote the narration is refused (the lines before the review are kept).
+                        <span class="badge bg-success">applied</span> corrections accepted ·
+                        <span class="badge bg-warning text-dark">kept</span> answer refused by the checks ·
+                        <span class="badge bg-danger">failed</span> no usable answer from the LLM ·
+                        <span class="badge bg-secondary">to review</span> not reviewed yet.
+                    </div>
+                </div>
+            </div>
+
             <div class="card">
                 <div class="card-header">
                     <h5 class="m-0">Saved scripts</h5>
@@ -1422,6 +1453,7 @@
                     loadChunks();
                 } else if (e.target.dataset.tab === 'script') {
                     refreshScriptProgress();
+                    refreshReviewProgress();
                 } else if (e.target.dataset.tab === 'voices') {
                     loadVoices();
                 } else if (e.target.dataset.tab === 'series') {
@@ -1991,6 +2023,109 @@
             }
         });
 
+        // --- Script review progress (saved batch by batch in review_progress.json) ---
+        const RP_LABELS = { pending: 'to review', current: 'running', done: 'applied', kept: 'kept', failed: 'failed' };
+        const RP_COLORS = { pending: 'secondary', current: 'info', done: 'success', kept: 'warning text-dark', failed: 'danger' };
+        const rpState = { data: null, timer: null };
+
+        async function refreshReviewProgress() {
+            try {
+                rpState.data = await API.get('/api/review_progress');
+                renderReviewProgress();
+                return rpState.data;
+            } catch (e) {
+                console.error('Review progress error', e);
+                return null;
+            }
+        }
+
+        function startReviewProgressPolling() {
+            if (rpState.timer) clearInterval(rpState.timer);
+            let idleTicks = 0;
+            rpState.timer = setInterval(async () => {
+                const data = await refreshReviewProgress();
+                if (!data || !data.running) {
+                    idleTicks++;
+                    if (idleTicks >= 2) { clearInterval(rpState.timer); rpState.timer = null; }
+                } else {
+                    idleTicks = 0;
+                }
+            }, 2000);
+            refreshReviewProgress();
+            document.getElementById('review-progress-card').style.display = '';
+        }
+
+        function renderReviewProgress() {
+            const data = rpState.data;
+            const card = document.getElementById('review-progress-card');
+            if (!data || !data.exists) { card.style.display = 'none'; return; }
+            card.style.display = '';
+            const batches = data.batches || [];
+            const count = st => batches.filter(b => b.status === st).length;
+            const done = count('done'), kept = count('kept'), failed = count('failed');
+            const reviewed = done + kept + failed;
+            const total = batches.length;
+
+            const badge = document.getElementById('rp-status-badge');
+            let label, color;
+            if (data.running) { label = 'Running'; color = 'bg-info'; }
+            else if (data.status === 'completed') {
+                label = (kept + failed) ? 'Completed with problems' : 'Completed';
+                color = (kept + failed) ? 'bg-warning text-dark' : 'bg-success';
+            } else { label = 'Interrupted'; color = 'bg-danger'; }
+            badge.className = `badge ${color}`;
+            badge.textContent = t(label);
+
+            // Share of the original words still in the accepted batches, weighted by batch size
+            let words = 0, kept_words = 0;
+            batches.forEach(b => { if (b.status === 'done' && b.coverage != null) { words += b.entries_in; kept_words += b.coverage * b.entries_in; } });
+            const parts = [`<strong>${reviewed}/${total}</strong> ${t('batches reviewed')}`];
+            if (done) parts.push(`<span class="text-success">${t('{0} applied', [done])}</span>`);
+            if (kept) parts.push(`<span class="text-warning-emphasis">${t('{0} kept as they were', [kept])}</span>`);
+            if (failed) parts.push(`<span class="text-danger">${t('{0} failed', [failed])}</span>`);
+            if (words) parts.push(t('text kept {pct}%', { pct: Math.round(kept_words / words * 100) }));
+            if (data.entries_out != null) parts.push(t('{0} → {1} lines', [data.entries_in, data.entries_out]));
+            if (data.updated_at) parts.push(t('last saved {0}', [new Date(data.updated_at * 1000).toLocaleTimeString(I18N.locale)]));
+            document.getElementById('rp-summary').innerHTML = parts.join(' · ');
+
+            const pct = n => total ? (n / total * 100) : 0;
+            [['rp-bar-done', done], ['rp-bar-kept', kept], ['rp-bar-failed', failed]].forEach(([id, n]) => {
+                const el = document.getElementById(id);
+                el.style.width = pct(n) + '%';
+                el.textContent = n && pct(n) > 4 ? n : '';
+            });
+
+            const current = data.running ? (batches.find(b => b.status === 'pending') || {}).index : null;
+            const filter = document.getElementById('rp-filter').value;
+            const container = document.getElementById('rp-batches');
+            const scroll = container.scrollTop;
+            const rows = batches
+                .filter(b => filter === 'all' || b.status === 'kept' || b.status === 'failed')
+                .map(b => {
+                    const st = b.index === current ? 'current' : b.status;
+                    const info = [];
+                    if (b.entries_out != null && b.status === 'done') info.push(t('{0} → {1} lines', [b.entries_in, b.entries_out]));
+                    else info.push(t('{0} lines', [b.entries_in]));
+                    if (b.coverage != null) info.push(t('text kept {pct}%', { pct: Math.round(b.coverage * 100) }));
+                    const changed = (b.text_changed || 0) + (b.speaker_changed || 0) + (b.instruct_changed || 0);
+                    if (b.status === 'done') info.push(changed === 1 ? t('1 line changed') : changed ? t('{n} lines changed', { n: changed }) : t('No changes'));
+                    const replaced = Object.entries(b.replaced || {}).map(([k, v]) => `${k} (${v})`).join(', ');
+                    return `
+                        <div class="border-bottom d-flex align-items-start gap-2 px-2 py-2">
+                            <strong class="text-nowrap">#${b.index}</strong>
+                            <span class="badge bg-${RP_COLORS[st]} text-nowrap">${st === 'current' ? '<i class="fas fa-spinner fa-spin me-1"></i>' : ''}${t(RP_LABELS[st])}</span>
+                            <div class="flex-grow-1 small" style="min-width:0;">
+                                <div class="text-muted">${info.join(' · ')}</div>
+                                ${b.reason ? `<div class="${b.status === 'failed' ? 'text-danger' : 'text-warning-emphasis'}"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(tm(b.reason))}</div>` : ''}
+                                ${replaced ? `<div class="text-info-emphasis"><i class="fas fa-user-slash me-1"></i>${escapeHtml(t('Given to the narrator: {names}', { names: replaced }))}</div>` : ''}
+                            </div>
+                        </div>`;
+                });
+            container.innerHTML = rows.length ? rows.join('') :
+                `<div class="p-3 text-muted small">${t('No batches to show with this filter.')}</div>`;
+            container.scrollTop = scroll;
+        }
+
         // --- Script generation progress (saved chunk by chunk) ---
         const SP_LABELS = { pending: 'to generate', current: 'running', done: 'ok', warning: 'to check', failed: 'failed' };
         const SP_COLORS = { pending: 'secondary', current: 'info', done: 'success', warning: 'warning text-dark', failed: 'danger' };
@@ -2297,6 +2432,7 @@
             try {
                 await API.post('/api/review_script', {});
                 pollLogs('review', 'script-logs');
+                startReviewProgressPolling();
             } catch (e) {
                 showToast("Could not start the review: " + e.message, 'error');
             }
@@ -2314,6 +2450,7 @@
                         : 'Contextual review started.';
                 }
                 pollLogs('review', 'script-logs');
+                startReviewProgressPolling();
             } catch (e) {
                 showToast("Could not start the contextual review: " + e.message, 'error');
             }
@@ -5438,6 +5575,13 @@
             if (d && d.running) {
                 pollLogs('script', 'script-logs');
                 startScriptProgressPolling();
+            }
+        });
+        // Show the last review; if one is running (page reloaded) reattach log and progress
+        refreshReviewProgress().then(d => {
+            if (d && d.running) {
+                pollLogs('review', 'script-logs');
+                startReviewProgressPolling();
             }
         });
         // If an audiobook merge is running (page reloaded) reattach log and progress bar
