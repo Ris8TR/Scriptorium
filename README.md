@@ -35,6 +35,7 @@ Click a section to open it.
 #### ✍️ Writing the script
 
 - **Choose the EPUB chapters** — an uploaded EPUB is split into chapters (titles from the EPUB 3 navigation document, the EPUB 2 NCX, the first heading or the document title). The Script tab lists them with their length and estimated narration time; only the ticked chapters go into the script, and so into the audio.
+- **Chapters in the audio too** — every line of the script is matched with its EPUB chapter, so the Editor can show, play and generate one chapter at a time and the M4B is divided into the chapters of the book, with their titles (editable). It also works on audio generated before this feature, with nothing to regenerate
 - **Resumable script generation** — every chunk is saved to `script_progress.json` as soon as the LLM answers. The *Script progress* panel shows each chunk, the passages of the book that seem to be missing from the script, and lets you resume after a crash, regenerate only the chunks with problems, or use the partial script.
 - **Stop and resume** — script generation can be stopped from the UI; finished chunks stay saved. After several chunks in a row fail because the LLM server cannot be reached, the run stops by itself instead of going through the whole book.
 - **Claude as script writer** (optional) — the Anthropic API can generate the script instead of a local LLM, with structured outputs, prompt caching and a cost estimate per chunk (`app/claude_backend.py`). Review and voices keep using the local LLM.
@@ -117,7 +118,7 @@ Click a section to open it.
 - **Combined Audiobook** - Single MP3 with all voices and natural pauses
 - **Individual Voicelines** - Separate MP3 per line for DAW editing (Audacity, etc.)
 - **Audacity Export** - One-click zip with per-speaker WAV tracks, LOF project file, and labels for automatic multi-track import into Audacity
-- **M4B Audiobook** - Chaptered M4B (AAC) with per-chunk or auto-detected chapter markers for audiobook players (Audiobookshelf, Apple Books, VLC, etc.)
+- **M4B Audiobook** - M4B (AAC) divided into the chapters of the EPUB, for audiobook players (Audiobookshelf, Apple Books, VLC, etc.); for other books the chapters are found from the headings
 
 </details>
 
@@ -555,6 +556,8 @@ Fine-tune your audiobook before export:
 - **Play sequence** - Preview audio playback in order
 - **Merge all** - Combine chunks into final audiobook
 
+**Chapters** - When the book is an EPUB, a chapter menu appears above the lines. Choose a chapter to see only its lines: *Play in sequence*, *Generate* and *Regenerate* then work on that chapter only. *Titles and progress* lists every chapter with the state of its audio and lets you change the titles used in the M4B. The chapters are stored in `script_chapters.json` and saved together with a script in the library (`scripts/<name>.chapters.json`).
+
 ### Render Modes
 
 Scriptorium offers two methods for batch rendering audio:
@@ -578,7 +581,7 @@ High-speed rendering that sends multiple lines to the TTS engine in a single bat
 Download your completed audiobook as MP3, export as **M4B** with chapter markers for audiobook players, or click **Export to Audacity** for per-speaker WAV tracks.
 
 - **Download MP3** - Standard merged audiobook
-- **Export M4B** - AAC audiobook with chapter markers. By default, chapters are auto-detected from headings in the script (e.g. "Chapter 1", "Prologue"). Toggle **Per-chunk chapters** for fine-grained navigation where every line becomes a chapter.
+- **Export M4B** - AAC audiobook with chapter markers. For an EPUB they are the chapters of the book, with the titles shown in the Editor tab (chapters the table of contents only numbers get the title below the number: "1. Home"). For plain text the chapters are detected from headings in the script (e.g. "Chapter 1", "Prologue"). Toggle **One chapter per chunk** for fine-grained navigation where every line becomes its own chapter
 - **Export to Audacity** - Zip with per-speaker WAV tracks. Unzip and open `project.lof` in Audacity to load all tracks, then import `labels.txt` via File > Import > Labels for chunk annotations.
 
 > **Note:** Some Linux audiobook players (e.g. Cozy) have limited M4B support and may not detect the file. The M4B output has been tested with VLC, Haruna, and Audiobookshelf.
@@ -699,7 +702,7 @@ Each WAV track is padded to the same total duration with silence where other spe
 
 **M4B Audiobook (chaptered):**
 - `audiobook.m4b` - AAC audiobook with embedded chapter markers
-- Chapters auto-detected from script headings, or per-chunk when toggled
+- Chapters of the EPUB, or detected from the script headings for other books; per-chunk when toggled
 - Compatible with Audiobookshelf, Apple Books, VLC, Haruna, and most audiobook players
 
 </details>
@@ -747,6 +750,13 @@ curl -X POST http://127.0.0.1:4200/api/upload \
 
 # Chapters of the uploaded EPUB (empty list for plain text) and the last selection
 curl http://127.0.0.1:4200/api/chapters
+
+# Chapters of the working script with the progress of their audio
+curl http://127.0.0.1:4200/api/audio_chapters
+
+# Change the title of a chapter in the M4B
+curl -X POST http://127.0.0.1:4200/api/audio_chapters/7 \
+  -H "Content-Type: application/json" -d '{"title": "1. Home"}'
 
 # Generate script (returns task ID)
 curl -X POST http://127.0.0.1:4200/api/generate_script
@@ -1207,6 +1217,7 @@ alexandria-audiobook/
 │   ├── languages.py           # Book languages: names, prompt labels, word lists
 │   ├── prompt_library.py      # Default prompts per book language (reads prompts/)
 │   ├── epub_book.py           # EPUB text and chapters (nav, NCX, headings)
+│   ├── audio_chapters.py      # Chapter of every script line, M4B markers
 │   ├── minimax_api.py         # MiniMax voice clone / voice design client
 │   ├── chatterbox_backend.py  # Chatterbox engine for clone voices (starts the worker)
 │   ├── chatterbox_worker.py   # Runs in app/env_chatterbox, keeps the Chatterbox model loaded

@@ -39,6 +39,7 @@ audiobook.mp3
 
 # Generated runtime files
 chunks.json
+script_chapters.json
 temp_batch_*.wav
 app/flash-attention/
 error_screenshot.png

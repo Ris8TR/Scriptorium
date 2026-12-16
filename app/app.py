@@ -23,6 +23,7 @@ import aiofiles
 from utils import atomic_json_write, safe_extract_zip
 from series import SeriesStore, SeriesError
 import script_progress
+import audio_chapters
 from epub_book import extract_epub_chapters, chapter_index, select_text
 import xml.etree.ElementTree as ET
 from math import ceil
@@ -1102,7 +1103,7 @@ async def get_chunks():
             try:
                 json.loads(body)
             except ValueError:
-                body = None  # file corrotto: lascia gestire a load_chunks()
+                body = None  # corrupted file: let load_chunks() handle it
             if body is not None:
                 _chunks_body_cache["key"] = key
                 _chunks_body_cache["body"] = body
@@ -1111,6 +1112,26 @@ async def get_chunks():
     chunks = project_manager.load_chunks()
     return Response(content=json.dumps(chunks, ensure_ascii=False).encode("utf-8"),
                     media_type="application/json")
+
+class ChapterRenameRequest(BaseModel):
+    title: str
+
+
+@app.get("/api/audio_chapters")
+def get_audio_chapters():
+    """Chapters of the working script with the progress of their audio ([] when unknown)."""
+    return {"chapters": project_manager.chapter_summary()}
+
+
+@app.post("/api/audio_chapters/{index}")
+def rename_audio_chapter(index: int, request: ChapterRenameRequest):
+    """Change the title of a chapter (the one shown by audiobook players)."""
+    if not request.title.strip():
+        raise HTTPException(status_code=400, detail="Enter a title for the chapter.")
+    if not audio_chapters.rename(ROOT_DIR, index, request.title):
+        raise HTTPException(status_code=404, detail="Chapter not found")
+    return {"status": "saved"}
+
 
 class ChunkRestoreRequest(BaseModel):
     chunk: dict
@@ -1511,6 +1532,22 @@ async def cancel_audio():
 
 ## ── Saved Scripts ──────────────────────────────────────────────
 
+SCRIPT_CHAPTERS_PATH = os.path.join(ROOT_DIR, audio_chapters.SIDECAR_NAME)
+
+
+def _saved_chapters_path(name: str) -> str:
+    """Chapters saved together with a script (see audio_chapters.py)."""
+    return os.path.join(SCRIPTS_DIR, name + audio_chapters.COMPANION_SUFFIX)
+
+
+def _save_script_chapters(name: str):
+    """Store the chapters of the working script next to the saved script."""
+    target = _saved_chapters_path(name)
+    if project_manager.chapter_summary():
+        audio_chapters.replace_file(SCRIPT_CHAPTERS_PATH, target)
+    elif os.path.exists(target):
+        os.remove(target)
+
 def _sanitize_name(name: str) -> str:
     """Make a string safe for use as a filename."""
     name = re.sub(r'[^\w\- ]', '', name).strip()
@@ -1522,7 +1559,7 @@ async def list_saved_scripts():
     """List all saved scripts in the scripts/ directory."""
     scripts = []
     for f in os.listdir(SCRIPTS_DIR):
-        if f.endswith(".json") and not f.endswith(".voice_config.json"):
+        if f.endswith(".json") and not f.endswith((".voice_config.json", audio_chapters.COMPANION_SUFFIX)):
             name = f[:-5]  # strip .json
             filepath = os.path.join(SCRIPTS_DIR, f)
             companion = os.path.join(SCRIPTS_DIR, f"{name}.voice_config.json")
@@ -1553,6 +1590,7 @@ async def save_script(request: ScriptSaveRequest):
 
     if os.path.exists(VOICE_CONFIG_PATH):
         shutil.copy2(VOICE_CONFIG_PATH, os.path.join(SCRIPTS_DIR, f"{safe_name}.voice_config.json"))
+    _save_script_chapters(safe_name)
 
     logger.info(f"Script saved as '{safe_name}'")
     return {"status": "saved", "name": safe_name}
@@ -1576,6 +1614,7 @@ async def load_script(request: ScriptLoadRequest):
     companion = os.path.join(SCRIPTS_DIR, f"{request.name}.voice_config.json")
     if os.path.exists(companion):
         shutil.copy2(companion, VOICE_CONFIG_PATH)
+    audio_chapters.replace_file(_saved_chapters_path(request.name), SCRIPT_CHAPTERS_PATH)
 
     # Delete chunks so they regenerate from the loaded script
     if os.path.exists(CHUNKS_PATH):
@@ -1596,8 +1635,9 @@ async def delete_script(name: str):
 
     os.remove(filepath)
     companion = os.path.join(SCRIPTS_DIR, f"{name}.voice_config.json")
-    if os.path.exists(companion):
-        os.remove(companion)
+    for path in (companion, _saved_chapters_path(name)):
+        if os.path.exists(path):
+            os.remove(path)
 
     logger.info(f"Script '{name}' deleted")
     return {"status": "deleted", "name": name}
@@ -1701,6 +1741,7 @@ async def series_add_current(sid: str, request: SeriesAddCurrentRequest):
     shutil.copy2(SCRIPT_PATH, os.path.join(SCRIPTS_DIR, f"{book}.json"))
     if os.path.exists(VOICE_CONFIG_PATH):
         shutil.copy2(VOICE_CONFIG_PATH, os.path.join(SCRIPTS_DIR, f"{book}.voice_config.json"))
+    _save_script_chapters(book)
     if book not in books:
         books = books + [book]
     return _series_call(series_store.set_books, sid, books)

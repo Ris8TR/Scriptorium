@@ -1215,9 +1215,9 @@
                         <tr>
                             <td class="text-center align-top" style="min-width:110px;"><button class="btn btn-primary btn-sm w-100" id="btn-play-seq" onclick="playSequence()"><i class="fas fa-play me-1"></i>Play in sequence</button></td>
                             <td class="align-middle text-muted px-1">|</td>
-                            <td class="text-center align-top" style="min-width:120px;"><button class="btn btn-success btn-sm w-100" id="btn-batch-fast" onclick="startRender(false)"><i class="fas fa-bolt me-1"></i>Generate missing</button></td>
+                            <td class="text-center align-top" style="min-width:120px;"><button class="btn btn-success btn-sm w-100" id="btn-batch-fast" onclick="startRender(false)"><i class="fas fa-bolt me-1"></i><span>Generate missing</span></button></td>
                             <td class="align-middle text-muted px-1">|</td>
-                            <td class="text-center align-top" style="min-width:120px;"><button class="btn btn-outline-success btn-sm w-100" id="btn-regen-all" onclick="startRender(true)"><i class="fas fa-redo me-1"></i>Regenerate all</button></td>
+                            <td class="text-center align-top" style="min-width:120px;"><button class="btn btn-outline-success btn-sm w-100" id="btn-regen-all" onclick="startRender(true)"><i class="fas fa-redo me-1"></i><span>Regenerate all</span></button></td>
                             <td class="text-center align-top"><button class="btn btn-danger btn-sm w-100" id="btn-cancel-render" onclick="cancelRender()" style="display:none;"><i class="fas fa-stop me-1"></i>Cancel</button></td>
                             <td class="align-middle text-muted px-1">|</td>
                             <td class="text-center align-top" style="min-width:100px;"><button class="btn btn-warning btn-sm w-100" id="btn-merge"><i class="fas fa-file-audio me-1"></i>Merge all</button></td>
@@ -1227,7 +1227,7 @@
                             <td></td>
                             <td class="text-center text-muted" style="font-size:0.7rem;">Generate audio for the chunks not generated yet</td>
                             <td></td>
-                            <td class="text-center text-muted" style="font-size:0.7rem;">Regenerate everything from scratch</td>
+                            <td class="text-center text-muted" style="font-size:0.7rem;" id="regen-all-caption">Regenerate everything from scratch</td>
                             <td></td>
                             <td></td>
                             <td class="text-center text-muted" style="font-size:0.7rem;">Joins all chunks into the final audiobook</td>
@@ -1238,6 +1238,20 @@
                      <!-- Full Progress Bar -->
                      <div class="progress mb-3" style="height: 25px;">
                          <div id="full-progress-bar" class="progress-bar progress-bar-striped bg-success" role="progressbar" style="width: 0%">0%</div>
+                     </div>
+
+                     <!-- Chapters of the book: titles for the M4B, audio progress, one chapter at a time -->
+                     <div id="editor-chapters" class="border rounded p-2 mb-3" style="display:none;">
+                         <div class="d-flex align-items-center flex-wrap gap-2">
+                             <label class="fw-semibold mb-0" for="editor-chapter-filter"><i class="fas fa-bookmark me-1"></i>Chapter</label>
+                             <select id="editor-chapter-filter" class="form-select form-select-sm" style="width:auto; max-width:420px;" onchange="showChapter(this.value === '' ? null : parseInt(this.value, 10))"></select>
+                             <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#editor-chapters-body" aria-expanded="false"><i class="fas fa-list me-1"></i>Titles and progress</button>
+                             <span id="editor-chapters-summary" class="small text-muted ms-auto"></span>
+                         </div>
+                         <div class="collapse" id="editor-chapters-body">
+                             <div class="form-text mb-2">These are the chapters audiobook players will show in the M4B file. You can change the titles. Choose a chapter to see only its lines: the play and generate buttons then work on that chapter only.</div>
+                             <div id="editor-chapters-list" style="max-height: 360px; overflow-y: auto;"></div>
+                         </div>
                      </div>
 
                      <div class="table-responsive">
@@ -1316,12 +1330,13 @@
                                             </div>
                                         </div>
                                         <div class="col-md-6 d-flex align-items-end">
-                                            <label class="form-check d-inline-flex align-items-center mb-0" title="Create a chapter for every chunk instead of grouping them by the headings found">
+                                            <label class="form-check d-inline-flex align-items-center mb-0" title="Create a chapter for every chunk instead of using the chapters of the book">
                                                 <input type="checkbox" class="form-check-input me-1" id="m4b-per-chunk">
                                                 <small class="text-muted">One chapter per chunk</small>
                                             </label>
                                         </div>
                                     </div>
+                                    <div id="m4b-chapters-info" class="small text-muted mt-2"></div>
                                     <div class="mt-2">
                                         <button class="btn btn-outline-success btn-sm" onclick="exportM4B()">
                                             <i class="fas fa-book-reader me-1"></i>Export M4B
@@ -1454,6 +1469,8 @@
                 } else if (e.target.dataset.tab === 'script') {
                     refreshScriptProgress();
                     refreshReviewProgress();
+                } else if (e.target.dataset.tab === 'audio') {
+                    loadAudioChapters();
                 } else if (e.target.dataset.tab === 'voices') {
                     loadVoices();
                 } else if (e.target.dataset.tab === 'series') {
@@ -3208,6 +3225,115 @@
             return `<select class="form-select form-select-sm" data-no-i18n onchange="updateChunk(${chunk.id}, 'speaker', this.value)">${unknownOption}${options}</select>`;
         }
 
+        // --- Chapters of the audio (Editor tab and M4B) ---
+        // list: chapters of the book from the server; current: the one shown in
+        // the table (null = all); rendered: the one the table was last drawn for.
+        const audioChapters = { list: [], current: null, rendered: null };
+
+        async function loadAudioChapters() {
+            try {
+                audioChapters.list = (await API.get('/api/audio_chapters')).chapters || [];
+            } catch (e) {
+                console.error('Could not load the chapters', e);
+                audioChapters.list = [];
+            }
+            if (!audioChapters.list.some(c => c.index === audioChapters.current)) audioChapters.current = null;
+            renderAudioChapters();
+            renderM4bChaptersInfo();
+        }
+
+        function renderAudioChapters() {
+            const list = audioChapters.list;
+            document.getElementById('editor-chapters').style.display = list.length ? '' : 'none';
+            document.getElementById('editor-chapter-filter').innerHTML =
+                `<option value="">${escapeHtml(t('All chapters'))}</option>` + list.map(c =>
+                    `<option value="${c.index}" data-no-i18n ${c.index === audioChapters.current ? 'selected' : ''}>${escapeHtml(c.title)}</option>`).join('');
+            document.getElementById('editor-chapters-list').innerHTML = list.map(c => `
+                <div class="d-flex align-items-center gap-2 py-1 border-bottom" data-chapter="${c.index}">
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="showChapter(${c.index})" title="Show only this chapter"><i class="fas fa-eye"></i></button>
+                    <input type="text" class="form-control form-control-sm flex-grow-1" value="${escapeHtml(c.title)}" maxlength="200" onchange="renameChapter(${c.index}, this)" title="Chapter title in the M4B file">
+                    <small class="text-muted text-nowrap text-end" style="width:70px;">${escapeHtml(formatNarration(c.chars / 900))}</small>
+                    <div class="progress flex-shrink-0" style="width:130px; height:18px;"><div class="progress-bar" role="progressbar"></div></div>
+                </div>`).join('');
+            updateChapterProgress();
+            updateRenderButtons();
+        }
+
+        // Recount the audio of every chapter from the chunks (called at every refresh)
+        function updateChapterProgress(chunks) {
+            if (chunks) {
+                const byIndex = new Map(audioChapters.list.map(c => [c.index, c]));
+                audioChapters.list.forEach(c => { c.total = c.done = c.error = 0; });
+                chunks.forEach(k => {
+                    const c = byIndex.get(k.chapter);
+                    if (!c || !(k.text || '').trim()) return;
+                    c.total++;
+                    if (k.status === 'done') c.done++;
+                    else if (k.status === 'error') c.error++;
+                });
+            }
+            audioChapters.list.forEach(c => {
+                const bar = document.querySelector(`#editor-chapters-list [data-chapter="${c.index}"] .progress-bar`);
+                if (!bar) return;
+                const full = c.done === c.total;
+                bar.className = `progress-bar ${c.error ? 'bg-danger' : full ? 'bg-success' : 'bg-warning text-dark'}`;
+                bar.style.width = `${c.total ? Math.max(c.done / c.total * 100, 25) : 100}%`;
+                bar.textContent = `${c.done}/${c.total}`;
+            });
+            const complete = audioChapters.list.filter(c => c.done === c.total).length;
+            document.getElementById('editor-chapters-summary').textContent =
+                t('{done} of {total} chapters with complete audio', { done: complete, total: audioChapters.list.length });
+        }
+
+        function updateRenderButtons() {
+            const one = audioChapters.current !== null;
+            document.querySelector('#btn-batch-fast span').textContent = t(one ? 'Generate chapter' : 'Generate missing');
+            document.querySelector('#btn-regen-all span').textContent = t(one ? 'Regenerate chapter' : 'Regenerate all');
+            document.getElementById('regen-all-caption').textContent =
+                t(one ? 'Regenerate the lines of this chapter from scratch' : 'Regenerate everything from scratch');
+        }
+
+        window.showChapter = (index) => {
+            audioChapters.current = index;
+            document.getElementById('editor-chapter-filter').value = index === null ? '' : String(index);
+            updateRenderButtons();
+            if (isPlayingSequence) stopSequence();
+            loadChunks(true);
+        };
+
+        window.renameChapter = async (index, input) => {
+            const chapter = audioChapters.list.find(c => c.index === index);
+            const title = input.value.trim();
+            if (!title) { input.value = chapter.title; return; }
+            try {
+                await API.post(`/api/audio_chapters/${index}`, { title });
+                chapter.title = title;
+                const option = document.querySelector(`#editor-chapter-filter option[value="${index}"]`);
+                if (option) option.textContent = title;
+                showToast('Chapter title saved', 'success');
+            } catch (e) {
+                input.value = chapter.title;
+                showToast('Could not save the title: ' + e.message, 'error');
+            }
+        };
+
+        // The lines shown in the table: the whole book or the chosen chapter
+        function chunksInView(chunks) {
+            return audioChapters.current === null ? chunks : chunks.filter(c => c.chapter === audioChapters.current);
+        }
+
+        function renderM4bChaptersInfo() {
+            const list = audioChapters.list;
+            const el = document.getElementById('m4b-chapters-info');
+            if (!list.length) {
+                el.textContent = t('The chapters of this book are not known (only EPUB files have them): they are looked for in the text, from headings such as "Chapter 1".');
+                return;
+            }
+            const missing = list.filter(c => c.done < c.total).length;
+            el.innerHTML = '<i class="fas fa-bookmark me-1"></i>' + escapeHtml(t('The M4B will be divided into the {n} chapters of the book. You can change their titles in the Editor tab.', { n: list.length }))
+                + (missing ? `<div class="text-warning-emphasis"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(t('Chapters with lines still without audio: {n}. Those lines will be missing from the M4B.', { n: missing }))}</div>` : '');
+        }
+
         // Check if any audio is currently playing
         function isAudioPlaying() {
             const audios = document.querySelectorAll('audio');
@@ -3298,6 +3424,8 @@
             }
 
             try {
+                // First the chapters: the server may have to add them to the chunks
+                if (forceFullRedraw) await loadAudioChapters();
                 const chunks = await API.get('/api/chunks');
                 if (chunks.length === 0) {
                     tbody.innerHTML = '<tr><td colspan="6" class="text-center">No chunks found. Generate the script first.</td></tr>';
@@ -3315,6 +3443,9 @@
                     progressBar.innerText = `${percentage}% (${completed}/${total})`;
                 }
 
+                updateChapterProgress(chunks);
+                const visible = chunksInView(chunks);
+
                 // Skip redraw if playing audio (unless forced)
                 if (!forceFullRedraw && (isPlayingSequence || isAudioPlaying())) {
                     // Only update status badges and progress indicators
@@ -3331,7 +3462,8 @@
                 // Check if we can do incremental update
                 const canIncrement = !forceFullRedraw &&
                                     cachedChunks.length === chunks.length &&
-                                    tbody.children.length === chunks.length;
+                                    audioChapters.rendered === audioChapters.current &&
+                                    tbody.children.length === visible.length;
 
                 if (canIncrement) {
                     // Incremental update - only update changed rows
@@ -3343,7 +3475,8 @@
                     });
                 } else {
                     // Full redraw needed
-                    tbody.innerHTML = chunks.map(chunk => {
+                    audioChapters.rendered = audioChapters.current;
+                    tbody.innerHTML = visible.map(chunk => {
                         const statusColor = chunk.status === 'done' ? 'success' :
                                           chunk.status === 'generating' ? 'warning' :
                                           chunk.status === 'error' ? 'danger' : 'secondary';
@@ -3748,7 +3881,7 @@
 
             try {
                 const chunks = await API.get('/api/chunks');
-                const toProcess = (regenerateAll ? chunks : chunks.filter(c => c.status !== 'done'))
+                const toProcess = chunksInView(chunks).filter(c => regenerateAll || c.status !== 'done')
                     .filter(c => c.text && c.text.trim());
 
                 if (toProcess.length === 0) {
@@ -3798,11 +3931,16 @@
 
             try {
                 const chunks = await API.get('/api/chunks');
-                const toProcess = (regenerateAll ? chunks : chunks.filter(c => c.status !== 'done'))
+                const toProcess = chunksInView(chunks).filter(c => regenerateAll || c.status !== 'done')
                     .filter(c => c.text && c.text.trim());
 
                 if (toProcess.length === 0) {
                     showToast("No chunks with text to generate!", 'warning');
+                    cancelRender(true);
+                    return;
+                }
+
+                if (regenerateAll && !await showConfirm(`Regenerate all ${toProcess.length} chunks with text? The existing audio will be replaced.`)) {
                     cancelRender(true);
                     return;
                 }

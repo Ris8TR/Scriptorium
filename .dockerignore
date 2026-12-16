@@ -49,3 +49,5 @@ persona_refs/
 preparer_output/
 m4b_cover.jpg
 data/
+script_chapters.json
+review_progress.json

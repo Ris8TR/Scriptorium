@@ -8,6 +8,8 @@ import io
 import re
 import time
 import logging
+import audio_chapters
+import languages
 from utils import atomic_json_write
 from tts import (
     TTSEngine,
@@ -23,7 +25,7 @@ from pydub import AudioSegment
 # which makes the voice muffled and smears consonants. 160k (the MP3 maximum at
 # 24 kHz) keeps the single
 # voicelines (re-encoded again by the merge) close to the original WAV.
-VOICELINE_MP3_BITRATE = "160k"  # massimo MP3 a 24 kHz (MPEG-2)
+VOICELINE_MP3_BITRATE = "160k"  # MP3 maximum at 24 kHz (MPEG-2)
 AUDIOBOOK_MP3_BITRATE = "128k"
 
 MAX_CHUNK_CHARS = 500
@@ -44,16 +46,21 @@ def _is_structural_text(text):
     return False
 
 
-def _make_chunk(speaker, text, instruct, pause_after=None):
-    """Build a chunk dict, omitting pause_after when None for clean JSON."""
+def _make_chunk(speaker, text, instruct, pause_after=None, chapter=None):
+    """Build a chunk dict, omitting pause_after and chapter when None for clean JSON."""
     chunk = {"speaker": speaker, "text": text, "instruct": instruct}
     if pause_after is not None:
         chunk["pause_after"] = pause_after
+    if chapter is not None:
+        chunk["chapter"] = chapter
     return chunk
 
 
 def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS):
-    """Group consecutive entries by same speaker into chunks up to max_chars"""
+    """Group consecutive entries by same speaker into chunks up to max_chars.
+
+    Entries of different chapters ("chapter" key, see audio_chapters.py) are never joined.
+    """
     if not script_entries:
         return []
 
@@ -62,14 +69,16 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS):
     current_text = script_entries[0].get("text", "")
     current_instruct = script_entries[0].get("instruct", "")
     current_pause_after = script_entries[0].get("pause_after")
+    current_chapter = script_entries[0].get("chapter")
 
     for entry in script_entries[1:]:
         speaker = get_speaker(entry)
         text = entry.get("text", "")
         instruct = entry.get("instruct", "")
+        chapter = entry.get("chapter")
 
         # Don't merge structural text (titles, chapter headings, dedications)
-        if (speaker == current_speaker and instruct == current_instruct
+        if (speaker == current_speaker and instruct == current_instruct and chapter == current_chapter
                 and not _is_structural_text(current_text)
                 and not _is_structural_text(text)):
             combined = current_text + " " + text
@@ -78,19 +87,23 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS):
                 # Last merged entry's pause_after wins
                 current_pause_after = entry.get("pause_after", current_pause_after)
             else:
-                chunks.append(_make_chunk(current_speaker, current_text, current_instruct, current_pause_after))
+                chunks.append(_make_chunk(current_speaker, current_text, current_instruct, current_pause_after,
+                                      current_chapter))
                 current_text = text
                 current_instruct = instruct
                 current_pause_after = entry.get("pause_after")
         else:
-            chunks.append(_make_chunk(current_speaker, current_text, current_instruct, current_pause_after))
+            chunks.append(_make_chunk(current_speaker, current_text, current_instruct, current_pause_after,
+                                      current_chapter))
             current_speaker = speaker
             current_text = text
             current_instruct = instruct
             current_pause_after = entry.get("pause_after")
+            current_chapter = chapter
 
     # Don't forget the last chunk
-    chunks.append(_make_chunk(current_speaker, current_text, current_instruct, current_pause_after))
+    chunks.append(_make_chunk(current_speaker, current_text, current_instruct, current_pause_after,
+                                      current_chapter))
 
     return chunks
 
@@ -110,6 +123,7 @@ class ProjectManager:
 
         self.engine = None
         self._chunks_lock = threading.Lock()  # Thread-safe file writes
+        self._no_chapters_key = None  # chunks already checked and found without chapters
 
     def get_engine(self):
         if self.engine:
@@ -158,6 +172,9 @@ class ProjectManager:
                 print(f"WARNING: annotated_script.json is also corrupted ({e}). Starting with empty chunks.")
                 return []
 
+            chapters = None if self._series_open() else self._find_chapters([e.get("text", "") for e in script])
+            if chapters:
+                script = [dict(e, chapter=ch) for e, ch in zip(script, chapters)]
             chunks = group_into_chunks(script)
 
             # Initialize chunk status
@@ -170,6 +187,76 @@ class ProjectManager:
             return chunks
 
         return []
+
+    def _series_open(self):
+        """While the cast of a series is open the script holds several books: no chapters."""
+        return os.path.exists(os.path.join(self.root_dir, "series", "_active.json"))
+
+    def _find_chapters(self, texts):
+        """Chapter index of every text, or None. A failure here must never block the audio."""
+        try:
+            return audio_chapters.assign(self.root_dir, texts)
+        except Exception as e:
+            logger.warning(f"Could not find the chapters of the script: {e}")
+            return None
+
+    def _chapters_key(self):
+        """Changes when the chunks or the sources of the chapters change."""
+        key = []
+        for name in ("chunks.json", "state.json", audio_chapters.SIDECAR_NAME):
+            try:
+                st = os.stat(os.path.join(self.root_dir, name))
+                key.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                key.append(None)
+        return tuple(key)
+
+    def ensure_chapters(self):
+        """Give a chapter to the chunks that have none (e.g. audio made by older versions).
+
+        Only the "chapter" field changes: texts, status and audio stay as they are.
+        Returns the chunks.
+        """
+        chunks = self.load_chunks()
+        if not chunks or self._series_open():
+            return chunks
+        known = audio_chapters.titles(self.root_dir)
+        if known and all(c.get("chapter") in known for c in chunks):
+            return chunks
+        if self._no_chapters_key == self._chapters_key():
+            return chunks
+        found = self._find_chapters([c.get("text", "") for c in chunks])
+        if not found:
+            self._no_chapters_key = self._chapters_key()
+            return chunks
+        with self._chunks_lock:
+            with open(self.chunks_path, "r", encoding="utf-8") as f:
+                current = json.load(f)
+            # the lines may have changed meanwhile (edits, generation): write only if they match
+            if len(current) == len(found):
+                for chunk, chapter in zip(current, found):
+                    chunk["chapter"] = chapter
+                atomic_json_write(current, self.chunks_path)
+            return current
+
+    def chapter_summary(self):
+        """Chapters of the working script with the progress of their audio."""
+        chunks = self.ensure_chapters()
+        titles = audio_chapters.titles(self.root_dir)
+        out = {}
+        for c in chunks:
+            ch = c.get("chapter")
+            if ch is None or ch not in titles:
+                continue
+            row = out.setdefault(ch, {"index": ch, "title": titles[ch], "first": c["id"],
+                                      "total": 0, "done": 0, "error": 0, "chars": 0})
+            if not (c.get("text") or "").strip():
+                continue
+            row["total"] += 1
+            row["chars"] += len(c["text"])
+            if c.get("status") in ("done", "error"):
+                row[c["status"]] += 1
+        return sorted(out.values(), key=lambda r: r["first"])
 
     def _resolve_alias(self, speaker, voice_config):
         """Resolve speaker aliases by following `alias_of` chain in voice_config.
@@ -239,6 +326,8 @@ class ProjectManager:
                 "status": "pending",
                 "audio_path": None
             }
+            if source.get("chapter") is not None:
+                new_chunk["chapter"] = source["chapter"]
             chunks.insert(after_index + 1, new_chunk)
 
             # Re-number all IDs
@@ -630,8 +719,9 @@ class ProjectManager:
         """Merge audio chunks into an M4B audiobook with chapter markers.
 
         Args:
-            per_chunk_chapters: If True, each chunk is a chapter. If False,
-                detect chapter headings and group chunks into sections.
+            per_chunk_chapters: If True, each chunk is a chapter. If False, use
+                the chapters of the book (EPUB), or the headings found in the
+                text when the book has no known chapters.
             metadata: Optional dict with keys: title, author, narrator, year,
                 description, cover_path (absolute path to cover image).
 
@@ -643,6 +733,7 @@ class ProjectManager:
         def cb(phase):
             return (lambda d, t: progress(phase, d, t)) if progress else None
 
+        self.ensure_chapters()
         chunks_with_audio = self._load_chunks_with_audio(progress=cb("load"))
         if not chunks_with_audio:
             return False, "No audio segments found"
@@ -746,10 +837,7 @@ class ProjectManager:
 
     # Regex for detecting chapter/section headings in chunk text
     _HEADING_RE = re.compile(
-        r'^(chapter|part|book|volume|prologue|epilogue|introduction|conclusion|act|section|'
-        r'capitolo|parte|libro|volume|prologo|epilogo|introduzione|conclusione|atto|sezione|premessa|prefazione|postfazione)\b',
-        re.IGNORECASE
-    )
+        r'^(' + '|'.join(re.escape(w) for w in languages.HEADING_WORDS) + r')\b', re.IGNORECASE)
 
     def _build_m4b_chapters(self, timeline, per_chunk_chapters):
         """Build chapter list from timeline entries.
@@ -765,6 +853,12 @@ class ProjectManager:
                 title = f"[{chunk['speaker']}] {text_preview}"
                 chapters.append((title, start_ms, end_ms))
             return chapters
+
+        # Chapters of the book (EPUB)
+        if any(chunk.get("chapter") is not None for chunk, _, _ in timeline):
+            return audio_chapters.markers(
+                [(chunk.get("chapter"), start_ms, start_ms + len(segment)) for chunk, segment, start_ms in timeline],
+                audio_chapters.titles(self.root_dir))
 
         # Smart grouping: detect chapter headings
         heading_indices = []
@@ -788,7 +882,7 @@ class ProjectManager:
             start_ms = timeline[0][2]
             last_before = heading_indices[0] - 1
             end_ms = timeline[last_before][2] + len(timeline[last_before][1])
-            chapters.append(("Introduzione", start_ms, end_ms))
+            chapters.append((self._introduction_title(), start_ms, end_ms))
 
         # Each heading starts a chapter that runs until the next heading
         for idx, head_i in enumerate(heading_indices):
@@ -810,6 +904,11 @@ class ProjectManager:
             chapters.append((title, start_ms, end_ms))
 
         return chapters
+
+    def _introduction_title(self):
+        """Title of what comes before the first heading, in the language of the book."""
+        code = languages.code_for(self._load_tts_config().get("language"))
+        return {"it": "Introduzione", "es": "Introducción", "de": "Einleitung"}.get(code, "Introduction")
 
     def generate_chunks_parallel(self, indices, max_workers=2, progress_callback=None,
                                   cancel_check=None):

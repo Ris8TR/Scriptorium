@@ -24,12 +24,13 @@ import re
 import shutil
 import time
 
+import audio_chapters
 from utils import atomic_json_write
 
 ACTIVE_FILE = "_active.json"
 BACKUP_DIR = "_working_backup"
 # Working files of the open book, moved aside while the series cast is open
-WORKING_FILES = ("annotated_script.json", "voice_config.json", "chunks.json")
+WORKING_FILES = ("annotated_script.json", "voice_config.json", "chunks.json", audio_chapters.SIDECAR_NAME)
 
 
 class SeriesError(Exception):
@@ -314,6 +315,8 @@ class SeriesStore:
         voices.update(data["voice_config"])
         shutil.copy2(self._book_script(book), self._working("annotated_script.json"))
         atomic_json_write(voices, self._working("voice_config.json"))
+        audio_chapters.replace_file(os.path.join(self.scripts_dir, book + audio_chapters.COMPANION_SUFFIX),
+                                    self._working(audio_chapters.SIDECAR_NAME))
         chunks = self._working("chunks.json")
         if os.path.exists(chunks):
             os.remove(chunks)
