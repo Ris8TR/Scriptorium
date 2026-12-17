@@ -8,6 +8,7 @@ from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTa
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from request_origin import get_request_refusal
 from pydantic import BaseModel
 from typing import List, Optional, Dict
 import re
@@ -121,10 +122,32 @@ if _startup_chunks:
         print(f"Startup: reset {_reset_count} stuck 'generating' chunk(s) to 'pending'")
     del _startup_chunks, _reset_count
 
-# CORS for development
+# CORS - configurable through CORS_ORIGINS, localhost only by default
+_cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://127.0.0.1:4200,http://localhost:4200").split(",") if o.strip()]
+
+# Cross-site and DNS-rebinding refusal. CORS only stops a page READING a
+# response; this stops a web page the owner visits from SENDING one (a form
+# POST to the local server, or a rebinding hostname). Registered before CORS
+# so CORS still answers preflights. See request_origin.py.
+_allowed_origins = _cors_origins + [o.strip() for o in os.environ.get("ALEXANDRIA_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+_allowed_hosts = [h.strip() for h in os.environ.get("ALEXANDRIA_ALLOWED_HOSTS", "").split(",") if h.strip()]
+
+
+@app.middleware("http")
+async def _request_origin_gate(request, call_next):
+    refusal = get_request_refusal(request.method, request.headers.get("host"),
+                                  request.headers.get("origin"), request.headers.get("referer"),
+                                  _allowed_origins, _allowed_hosts)
+    if refusal:
+        from starlette.responses import PlainTextResponse
+        kind, reason = refusal
+        return PlainTextResponse(reason, status_code=400 if kind == "host" else 403)
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
