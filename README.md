@@ -270,6 +270,7 @@ Scriptorium is a **local-first** tool and has **no built-in authentication**: wh
 
 - By default the server listens only on `127.0.0.1:4200`. Keep it that way, or open it only to a trusted LAN (`ALEXANDRIA_HOST`).
 - Never expose port 4200 to the internet. If you need remote access, put Scriptorium behind your own reverse proxy with authentication and HTTPS, or use a VPN.
+- Requests sent by other web sites you visit are refused, and so are unknown host names (DNS rebinding). `localhost`, IP addresses and names without a dot always work. To open the app by a name with a dot (`mypc.local`, a Tailscale name, your reverse proxy) list it in `ALEXANDRIA_ALLOWED_HOSTS`, otherwise the server answers "Host ... is not allowed". This is not a login: whoever reaches the port can still use the app.
 - The same applies to Docker: see the note in [Option C](#option-c-docker-nvidia-gpu).
 
 How to report a vulnerability: see [SECURITY.md](docs/SECURITY.md).
@@ -1158,6 +1159,9 @@ Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Scri
 |----------|---------|--------|
 | `ALEXANDRIA_PORT` | `4200` | Port of the web UI |
 | `ALEXANDRIA_HOST` | `127.0.0.1` | Address the server listens on. Keep it local: Scriptorium has no login (see [Keep the library local](#keep-the-library-local)) |
+| `ALEXANDRIA_ALLOWED_HOSTS` | — | Extra host names the app may be opened by, comma-separated, without port (e.g. `mypc.local,audio.example.com`) |
+| `ALEXANDRIA_ALLOWED_ORIGINS` | — | Extra origins whose pages may send commands to the server, comma-separated (e.g. `https://audio.example.com`). They cannot read the answers |
+| `CORS_ORIGINS` | `http://127.0.0.1:4200,http://localhost:4200` | Origins whose pages may both send commands and read the answers, API keys included. Replaces the default list; the app's own page never needs it |
 | `ANTHROPIC_API_KEY` | — | API key for Claude, used when the Setup field is empty |
 | `MINIMAX_API_KEY` | — | API key for MiniMax, used when the Setup field is empty |
 | `ALEXANDRIA_FAST_CP` | `1` | `0` turns off the faster code predictor and uses the stock qwen-tts loop |
@@ -1218,6 +1222,7 @@ alexandria-audiobook/
 │   ├── prompt_library.py      # Default prompts per book language (reads prompts/)
 │   ├── epub_book.py           # EPUB text and chapters (nav, NCX, headings)
 │   ├── audio_chapters.py      # Chapter of every script line, M4B markers
+│   ├── request_origin.py      # Refuses cross-site and DNS-rebinding requests
 │   ├── minimax_api.py         # MiniMax voice clone / voice design client
 │   ├── chatterbox_backend.py  # Chatterbox engine for clone voices (starts the worker)
 │   ├── chatterbox_worker.py   # Runs in app/env_chatterbox, keeps the Chatterbox model loaded

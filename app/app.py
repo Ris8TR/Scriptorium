@@ -6,7 +6,7 @@ import shutil
 import logging
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from request_origin import get_request_refusal
 from pydantic import BaseModel
@@ -139,9 +139,9 @@ async def _request_origin_gate(request, call_next):
                                   request.headers.get("origin"), request.headers.get("referer"),
                                   _allowed_origins, _allowed_hosts)
     if refusal:
-        from starlette.responses import PlainTextResponse
         kind, reason = refusal
-        return PlainTextResponse(reason, status_code=400 if kind == "host" else 403)
+        # Same shape as HTTPException, so the web UI shows the reason
+        return JSONResponse({"detail": reason}, status_code=400 if kind == "host" else 403)
     return await call_next(request)
 
 

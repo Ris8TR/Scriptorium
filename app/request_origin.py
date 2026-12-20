@@ -3,8 +3,8 @@
 Ported from on22s/alexandria-audiobook2 PR #748 (MIT).
 
 CORS only decides whether a page may READ a response; a page the owner visits
-can still SEND a form POST to the local server and trigger it. Basic auth is
-off by default. So every request passes two checks here:
+can still SEND a form POST to the local server and trigger it, and the app has
+no login. So every request passes two checks here:
 
 - HOST (DNS rebinding, every method): a rebinding page reaches this server
   under a hostname the attacker controls. Allowed are IP literals (they cannot
