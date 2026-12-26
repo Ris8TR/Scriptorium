@@ -82,7 +82,6 @@ _PLACEHOLDER_RE = re.compile(
     r"\b(PERSONAGGIO|PROTAGONISTA|PERSONNAGE|PROTAGONISTE|PERSONAJE|PROTAGONIST|CHARACTER)\b")
 
 PROCESSED_STATUSES = ("done", "warning")
-PROBLEM_STATUSES = ("warning", "failed")
 
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 

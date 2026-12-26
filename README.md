@@ -1213,7 +1213,9 @@ To add an interface language: copy `app/static/locales/it.js` to `<code>.js`, tr
 ```
 alexandria-audiobook/
 ├── app/
-│   ├── app.py                 # FastAPI server
+│   ├── app.py                 # FastAPI server: static files, request checks, start
+│   ├── core.py                # Paths, jobs, locks and helpers shared by the endpoints
+│   ├── routes_*.py            # Endpoints: setup, script, voices, casting, audio, library, training, dataset
 │   ├── tts.py                 # TTS engine (local + external backends)
 │   ├── train_lora.py          # LoRA training subprocess script
 │   ├── generate_script.py     # LLM script annotation
@@ -1234,9 +1236,9 @@ alexandria-audiobook/
 │   ├── series.py              # Book series: shared cast of voices across several scripts
 │   ├── fast_codepredictor.py  # Faster Qwen3-TTS code predictor loop
 │   ├── project.py             # Chunk management & batch generation
-│   ├── parse_voices.py        # Voice extraction
 │   ├── config.json            # Runtime configuration (gitignored)
-│   ├── static/index.html      # Web UI
+│   ├── static/index.html      # Web UI (HTML only)
+│   ├── static/css/, static/js/ # Style and scripts of the page, one script per tab; main.js is loaded last
 │   ├── static/i18n.js         # Interface translation
 │   ├── static/locales/        # Interface catalogs (it, fr, es, de)
 │   └── requirements.txt       # Python dependencies

@@ -90,10 +90,40 @@ class DebugLogTest(unittest.TestCase):
                 self.assertNotRegex(f.read(), r'open\([^)]*"a"', script)
 
 
-class PageEscapingTest(unittest.TestCase):
-    def test_values_from_books_and_llm_are_escaped(self):
+def page_sources():
+    """index.html and all its scripts, as one text."""
+    static = os.path.join(APP, "static")
+    paths = [os.path.join(static, "index.html")]
+    if os.path.isdir(os.path.join(static, "js")):
+        paths += [os.path.join(static, "js", n) for n in sorted(os.listdir(os.path.join(static, "js")))]
+    text = ""
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            text += f.read()
+    return text
+
+
+class PageFilesTest(unittest.TestCase):
+    def test_every_file_of_the_page_is_loaded(self):
         with open(os.path.join(APP, "static", "index.html"), encoding="utf-8") as f:
             page = f.read()
+        linked = set(re.findall(r'(?:src|href)="/static/([^"]+)"', page))
+        there = set()
+        for folder in ("js", "css", "locales"):
+            there |= {f"{folder}/{n}" for n in os.listdir(os.path.join(APP, "static", folder))}
+        self.assertEqual(linked, there | {"i18n.js"})
+
+    def test_buttons_call_functions_that_exist(self):
+        page = page_sources()
+        called = set(re.findall(r"""\bon[a-z]+="(?:event\.\w+\(\);\s*)?([A-Za-z_]\w*)\(""", page))
+        self.assertGreater(len(called), 50)
+        missing = [n for n in called - {"if"} if not re.search(rf"function {n}\b|window\.{n} = ", page)]
+        self.assertEqual(missing, [])
+
+
+class PageEscapingTest(unittest.TestCase):
+    def test_values_from_books_and_llm_are_escaped(self):
+        page = page_sources()
         raw = re.findall(r"""(?:value|src)="[^"$]*\$\{(?!escapeHtml)[^}]*"""
                          r"""(?:ref_text|ref_audio|description|character_style|audio_url|audio_path|emotion)\b[^}]*\}""", page)
         self.assertEqual(raw, [])
@@ -158,9 +188,11 @@ class AppTest(unittest.TestCase):
         cls.old_config = os.environ.pop("ALEXANDRIA_CONFIG_PATH", None)
         sys.path.insert(0, app_dir)
         cls.app = importlib.import_module("app")
-        assert cls.app.ROOT_DIR == cls.root and cls.app.CONFIG_PATH.startswith(cls.root)
+        cls.core, cls.script, cls.training, cls.dataset = (
+            sys.modules[n] for n in ("core", "routes_script", "routes_training", "routes_dataset"))
+        assert cls.core.ROOT_DIR == cls.root and cls.core.CONFIG_PATH.startswith(cls.root)
         cls.http = TestClient(cls.app.app, base_url="http://127.0.0.1:4200")
-        cls.pm = cls.app.project_manager
+        cls.pm = cls.core.project_manager
 
     @classmethod
     def tearDownClass(cls):
@@ -187,7 +219,7 @@ class AppTest(unittest.TestCase):
 
     def wait(self, *tasks):
         end = time.time() + 20
-        while any(self.app.process_state[t]["running"] for t in tasks):
+        while any(self.core.process_state[t]["running"] for t in tasks):
             self.assertLess(time.time(), end, "the job never ended")
             time.sleep(0.02)
 
@@ -200,6 +232,32 @@ class AppTest(unittest.TestCase):
                 self.assertEqual(round(len(sound) / 1000), len(c["text"]), c)
                 done += 1
         return done
+
+    def test_page_files_are_checked_again_at_every_load(self):
+        """After an update the browser must not mix the new page with old scripts."""
+        with open(self.path("app", "static", "x.js"), "w") as f:
+            f.write("1")
+        r = self.http.get("/static/x.js")
+        self.assertEqual((r.status_code, r.headers.get("cache-control")), (200, "no-cache"))
+        again = self.http.get("/static/x.js", headers={"If-None-Match": r.headers["etag"]})
+        self.assertEqual((again.status_code, again.headers.get("cache-control")), (304, "no-cache"))
+
+    # ── chunks.json holds the whole book: written only when something changes ──
+
+    def test_nothing_to_reset_writes_nothing(self):
+        with mock.patch.object(sys.modules["project"], "atomic_json_write") as write:
+            self.assertEqual(self.pm.reset_generating(), 0)
+        write.assert_not_called()
+
+    def test_reset_is_saved(self):
+        self.pm._update_chunk_fields(1, status="generating")
+        self.assertEqual(self.pm.reset_generating(), 1)
+        self.assertEqual(self.pm.load_chunks()[1]["status"], "pending")
+
+    def test_edit_of_a_missing_line_writes_nothing(self):
+        with mock.patch.object(sys.modules["project"], "atomic_json_write") as write:
+            self.assertIsNone(self.pm.update_chunk(99, {"text": "a"}))
+        write.assert_not_called()
 
     # ── Names in requests ────────────────────────────────────────────────
 
@@ -249,14 +307,14 @@ class AppTest(unittest.TestCase):
                 "tts": {"chatterbox_python": "evil.exe", "clone_language": "Italian"}}
 
         def saved():
-            with open(self.app.CONFIG_PATH, encoding="utf-8") as f:
+            with open(self.core.CONFIG_PATH, encoding="utf-8") as f:
                 return json.load(f)["tts"]
 
         self.assertEqual(self.http.post("/api/config", json=body).status_code, 200)
         self.assertNotIn("chatterbox_python", saved())
         self.assertEqual(saved()["clone_language"], "Italian")
         # a value written by hand in the file survives
-        with open(self.app.CONFIG_PATH, "w", encoding="utf-8") as f:
+        with open(self.core.CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump({"tts": {"chatterbox_python": "mine"}}, f)
         self.http.post("/api/config", json=body)
         self.assertEqual(saved()["chatterbox_python"], "mine")
@@ -324,34 +382,37 @@ class AppTest(unittest.TestCase):
             f.write('{"half')
             raise OSError(28, "No space left on device")
 
-        with mock.patch("json.dump", disk_full), self.assertRaises(OSError):
+        # json.dump: a save made straight on the file; replace_file: the end of an atomic one
+        with mock.patch("json.dump", disk_full), \
+                mock.patch.object(sys.modules["utils"], "replace_file", side_effect=OSError(28, "No space left")), \
+                self.assertRaises(OSError):
             save()
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), '{"old": 1}')
 
     def test_interrupted_save_keeps_the_settings(self):
-        self.addCleanup(os.remove, self.app.CONFIG_PATH)
+        self.addCleanup(os.remove, self.core.CONFIG_PATH)
         body = {"llm": {"base_url": "http://x/v1", "api_key": "k", "model_name": "m"}, "tts": {}}
         self.assert_survives_interrupted_save(
-            self.app.CONFIG_PATH, lambda: self.http.post("/api/config", json=body))
+            self.core.CONFIG_PATH, lambda: self.http.post("/api/config", json=body))
 
     def test_interrupted_save_keeps_the_current_book(self):
         self.addCleanup(os.remove, self.path("state.json"))
-        self.assert_survives_interrupted_save(self.path("state.json"), lambda: self.app._save_state({"a": 1}))
+        self.assert_survives_interrupted_save(self.path("state.json"), lambda: self.script._save_state({"a": 1}))
 
     def test_interrupted_save_keeps_the_dataset(self):
         os.makedirs(self.path("dataset_builder", "kept"), exist_ok=True)
         self.addCleanup(shutil.rmtree, self.path("dataset_builder", "kept"))
         self.assert_survives_interrupted_save(
             self.path("dataset_builder", "kept", "state.json"),
-            lambda: self.app._save_builder_state("kept", {"samples": []}))
+            lambda: self.dataset._save_builder_state("kept", {"samples": []}))
 
     def test_interrupted_save_keeps_the_script(self):
         generate_script = importlib.import_module("generate_script")
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.path("app"))  # the script is always started from there
         self.assert_survives_interrupted_save(
-            self.app.SCRIPT_PATH, lambda: generate_script._write_script_output([{"text": "a"}]))
+            self.core.SCRIPT_PATH, lambda: generate_script._write_script_output([{"text": "a"}]))
 
     def test_review_saves_the_script_atomically(self):
         with open(os.path.join(APP, "review_script.py"), encoding="utf-8") as f:
@@ -459,7 +520,7 @@ class AppTest(unittest.TestCase):
     # ── Logs ─────────────────────────────────────────────────────────────
 
     def test_text_of_the_lines_is_not_logged(self):
-        with self.assertLogs(self.app.logger, "INFO") as logs:
+        with self.assertLogs(self.core.logger, "INFO") as logs:
             r = self.http.post("/api/chunks/0", json={"text": "secret words", "instruct": "secret tone"})
         self.assertEqual(r.status_code, 200)
         self.assertNotIn("secret", "\n".join(logs.output))
@@ -469,10 +530,10 @@ class AppTest(unittest.TestCase):
     def adapters(self):
         """One adapter of the user and one built-in adapter still to download."""
         os.makedirs(self.path("lora_models", "mine"), exist_ok=True)
-        with open(self.app.LORA_MODELS_MANIFEST, "w") as f:
+        with open(self.training.LORA_MODELS_MANIFEST, "w") as f:
             json.dump([{"id": "mine", "name": "mine"}], f)
-        self.addCleanup(os.remove, self.app.LORA_MODELS_MANIFEST)
-        patch = mock.patch.object(self.app, "fetch_builtin_manifest", lambda folder: [{"id": "far", "name": "far"}])
+        self.addCleanup(os.remove, self.training.LORA_MODELS_MANIFEST)
+        patch = mock.patch.object(self.training, "fetch_builtin_manifest", lambda folder: [{"id": "far", "name": "far"}])
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -498,7 +559,7 @@ class AppTest(unittest.TestCase):
                         gate.wait(10)
 
                     self.pm.engine.during = wait_for_gate
-                    with mock.patch.object(self.app, "download_builtin_adapter", wait_for_gate):
+                    with mock.patch.object(self.training, "download_builtin_adapter", wait_for_gate):
                         threads = [threading.Thread(target=lambda: codes.append(http.post(url, json=body).status_code)),
                                    threading.Thread(target=lambda: (http.get("/api/status/audio"), answered.set()))]
                         threads[0].start()
@@ -536,7 +597,7 @@ class AppTest(unittest.TestCase):
         r = self.sample(lambda: self.http.post(
             "/api/dataset_builder/update_rows", json={"name": "edited", "rows": [{"text": "bb"}]}))
         self.assertEqual(r.status_code, 409)
-        row = self.app._load_builder_state("edited")["samples"][0]
+        row = self.dataset._load_builder_state("edited")["samples"][0]
         self.assertEqual((row["text"], row["status"]), ("bb", "pending"))
 
     def test_sample_row_first_saved_during_its_generation(self):
@@ -547,7 +608,7 @@ class AppTest(unittest.TestCase):
         r = self.http.post("/api/dataset_builder/generate_sample", json={
             "description": "", "text": "aa", "dataset_name": "unsaved", "sample_index": 0})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(self.app._load_builder_state("unsaved")["samples"][0]["status"], "done")
+        self.assertEqual(self.dataset._load_builder_state("unsaved")["samples"][0]["status"], "done")
 
     def test_dataset_deleted_during_a_sample(self):
         r = self.sample(lambda: self.http.delete("/api/dataset_builder/edited"))
@@ -576,11 +637,11 @@ class AppTest(unittest.TestCase):
     def test_same_job_cannot_start_twice(self):
         gate, runs = threading.Event(), []
         self.addCleanup(gate.set)
-        with open(self.app.SCRIPT_PATH, "w") as f:
+        with open(self.core.SCRIPT_PATH, "w") as f:
             f.write("[]")
-        original = self.app.run_process
-        self.addCleanup(setattr, self.app, "run_process", original)
-        self.app.run_process = lambda cmd, name: (runs.append(name), gate.wait(10))
+        original = self.script.run_process
+        self.addCleanup(setattr, self.script, "run_process", original)
+        self.script.run_process = lambda cmd, name: (runs.append(name), gate.wait(10))
         self.assertEqual(self.http.post("/api/review_script").status_code, 200)
         self.assertEqual(self.http.post("/api/review_script").status_code, 400)
         gate.set()
@@ -591,15 +652,15 @@ class AppTest(unittest.TestCase):
         def fail():
             raise RuntimeError("boom")
 
-        with self.assertLogs(self.app.logger, "ERROR"):
-            self.app._start_job("review", fail, "busy")
+        with self.assertLogs(self.core.logger, "ERROR"):
+            self.core._start_job("review", fail, "busy")
             self.wait("review")
-        self.assertIn("Error: boom", self.app.process_state["review"]["logs"])
+        self.assertIn("Error: boom", self.core.process_state["review"]["logs"])
 
     def test_subprocess_can_print_any_name(self):
         name = "\u0141ukasz \u5f20\u4f1f \u2500"
         state = {"logs": []}
-        code = self.app._stream_subprocess_to_logs(
+        code = self.core._stream_subprocess_to_logs(
             [sys.executable, "-c", f"print({ascii(name)})"], self.root, state)
         self.assertEqual((code, state["logs"]), (0, [name]))
 

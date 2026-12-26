@@ -334,14 +334,16 @@ class ProjectManager:
 
         Returns the chunks, or None when there are none. Loading, changing and
         saving separately would drop what other threads wrote in between.
+        The file holds the whole book: when change() returns False it is not
+        written again.
         """
         with self._chunks_lock:
             if not os.path.exists(self.chunks_path):
                 return None
             with open(self.chunks_path, "r", encoding="utf-8") as f:
                 chunks = json.load(f)
-            change(chunks)
-            atomic_json_write(chunks, self.chunks_path)
+            if change(chunks) is not False:
+                atomic_json_write(chunks, self.chunks_path)
             return chunks
 
     def reset_generating(self, indices=None):
@@ -354,6 +356,7 @@ class ProjectManager:
                 if chunk.get("status") == "generating" and (wanted is None or i in wanted):
                     chunk["status"] = "pending"
                     reset.append(i)
+            return bool(reset)
 
         self._modify_chunks(change)
         return len(reset)
@@ -497,7 +500,7 @@ class ProjectManager:
 
         def change(chunks):
             if not (0 <= index < len(chunks)):
-                return
+                return False
             chunk = chunks[index]
             for key in ("text", "instruct", "speaker"):
                 if key in data:
@@ -514,6 +517,7 @@ class ProjectManager:
             if "text" in data or "instruct" in data or "speaker" in data:
                 chunk["status"] = "pending"
             updated.append(chunk)
+            return True
 
         self._modify_chunks(change)
         return updated[0] if updated else None
@@ -781,7 +785,7 @@ class ProjectManager:
             return False, "No audio segments found"
 
         # Total duration = last chunk's start + its length
-        last_chunk, last_seg, last_start = timeline[-1]
+        _, last_seg, last_start = timeline[-1]
         total_duration_ms = last_start + len(last_seg)
 
         # Phase 2 — Lines of each speaker, in order of appearance
@@ -1222,10 +1226,8 @@ class ProjectManager:
         batches = [indices[i:i + batch_size] for i in range(0, len(indices), batch_size)]
         print(f"Processing {len(batches)} batches...")
 
-        cancelled = False
         for batch_num, batch_indices in enumerate(batches):
             if cancel_check and cancel_check():
-                cancelled = True
                 print(f"[CANCEL] Cancellation requested before batch {batch_num + 1}")
                 break
 

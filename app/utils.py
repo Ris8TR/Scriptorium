@@ -71,7 +71,8 @@ def atomic_json_write(data, target_path, max_retries=10):
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+            # not json.dump: it writes piece by piece, 4 times slower on a whole book
+            f.write(json.dumps(data, indent=2, ensure_ascii=False))
         replace_file(tmp_path, target_path, max_retries)
     finally:
         remove_quietly(tmp_path)

@@ -5,7 +5,6 @@ import time
 import re
 import argparse
 import shutil
-import tempfile
 from openai import OpenAI
 
 from tts import TTSEngine, sanitize_filename
@@ -241,25 +240,6 @@ def pick_ref_text(lines):
         if ln and len(ln.strip()) >= 12:
             return ln.strip()
     return next((ln.strip() for ln in lines if ln and ln.strip()), "")
-
-
-def parse_alias_decision(text):
-    parsed = extract_json_object(text)
-    if not parsed:
-        return {
-            "is_alias": False,
-            "alias_of": "",
-            "description": "",
-            "ref_text": "",
-            "reason": "unparseable"
-        }
-    return {
-        "is_alias": bool(parsed.get("is_alias", False)),
-        "alias_of": str(parsed.get("alias_of", "") or "").strip(),
-        "description": str(parsed.get("description", "") or "").strip(),
-        "ref_text": str(parsed.get("ref_text", "") or "").strip(),
-        "reason": str(parsed.get("reason", "") or "").strip()
-    }
 
 
 def _as_list(value):
@@ -530,7 +510,6 @@ def run_advanced_persona_generation(script, selected_speakers, samples, voice_co
     ref_dir = os.path.join(root, "persona_refs")
     os.makedirs(ref_dir, exist_ok=True)
 
-    selected_set = set(selected_speakers)
     batches = list(_batch_entries(script, args.batch_size))
     print(f"Advanced persona generation enabled.")
     print(f"Writing per-character reference files to: {ref_dir}")
