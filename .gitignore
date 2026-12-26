@@ -23,6 +23,9 @@ annotated_script.txt
 cloned_audiobook.mp3
 audacity_export.zip
 audiobook.m4b
+cloned_audiobook.tmp.mp3
+audiobook.tmp.m4b
+audacity_export.tmp.zip
 m4b_cover.jpg
 temp_m4b_combined.wav
 temp_m4b_meta.txt

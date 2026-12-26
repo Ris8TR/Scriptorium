@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import shutil
 import tempfile
 
 
@@ -24,33 +25,75 @@ def _is_file_locked_error(e):
     )
 
 
+def replace_file(tmp_path, target_path, max_retries=10):
+    """os.replace, retried with exponential backoff while Windows reports the target as locked."""
+    for attempt in range(max_retries):
+        try:
+            os.replace(tmp_path, target_path)
+            return
+        except OSError as e:
+            if attempt < max_retries - 1 and _is_file_locked_error(e):
+                time.sleep(min(0.05 * (2 ** attempt), 1.0))
+                continue
+            raise
+
+
+def publish_file(tmp_path, target_path):
+    """Put a finished file in place of the previous version.
+
+    Windows refuses to replace a file that is being played or downloaded, but
+    lets it be overwritten: the new version is complete, so copying it is safe.
+    """
+    try:
+        replace_file(tmp_path, target_path, max_retries=4)
+    except OSError as e:
+        if not _is_file_locked_error(e):
+            raise
+        shutil.copyfile(tmp_path, target_path)
+        os.remove(tmp_path)
+
+
+def remove_quietly(path):
+    """Delete a temporary file, if it is there and nobody is using it."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def atomic_json_write(data, target_path, max_retries=10):
     """Atomically write JSON data using a temp file and os.replace.
 
-    Retries with exponential backoff (about 6 s in all) while Windows reports
-    the target as locked, e.g. when the web app is reading it at that moment.
+    Retries (about 6 s in all) while Windows reports the target as locked,
+    e.g. when the web app is reading it at that moment.
     """
     directory = os.path.dirname(target_path) or "."
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-
-        for attempt in range(max_retries):
-            try:
-                os.replace(tmp_path, target_path)
-                return
-            except OSError as e:
-                if attempt < max_retries - 1 and _is_file_locked_error(e):
-                    time.sleep(min(0.05 * (2 ** attempt), 1.0))
-                    continue
-                raise
+        replace_file(tmp_path, target_path, max_retries)
     finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+        remove_quietly(tmp_path)
+
+
+def append_log(path, text, max_bytes=5_000_000, backups=2):
+    """Append to a log that never takes more than about max_bytes * (backups + 1).
+
+    The answers of the LLM hold the text of the book. A full file becomes
+    path.1, the previous path.1 becomes path.2, and the oldest one is dropped.
+    """
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        if os.path.getsize(path) >= max_bytes:
+            for n in range(backups - 1, 0, -1):
+                if os.path.exists(f"{path}.{n}"):
+                    os.replace(f"{path}.{n}", f"{path}.{n + 1}")
+            os.replace(path, f"{path}.1")
+    except OSError:
+        pass  # no log yet, or open in another program: rotated at a later write
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(text)
 
 
 def apply_llm_thinking(client, enable_thinking):

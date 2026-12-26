@@ -4,14 +4,14 @@ import shutil
 import subprocess
 import threading
 import zipfile
-import io
 import re
 import time
 import uuid
+import wave
 import logging
 import audio_chapters
 import languages
-from utils import atomic_json_write
+from utils import atomic_json_write, publish_file, remove_quietly
 from tts import (
     TTSEngine,
     combine_audio_with_pauses,
@@ -140,13 +140,17 @@ class ProjectManager:
 
         self.engine = None
         self._chunks_lock = threading.Lock()  # Thread-safe file writes
+        self._engine_lock = threading.Lock()
         self._audio_readers = 0  # merges and exports that are reading the voicelines
         self._no_chapters_key = None  # chunks already checked and found without chapters
 
     def get_engine(self):
-        if self.engine:
+        with self._engine_lock:  # previews and generations may ask for it together
+            if self.engine is None:
+                self.engine = self._create_engine()
             return self.engine
 
+    def _create_engine(self):
         # Load config
         config = {}
         if os.path.exists(self.config_path):
@@ -157,9 +161,9 @@ class ProjectManager:
                 pass
 
         try:
-            self.engine = TTSEngine(config)
-            print(f"TTS engine initialized (mode={self.engine.mode})")
-            return self.engine
+            engine = TTSEngine(config)
+            print(f"TTS engine initialized (mode={engine.mode})")
+            return engine
         except Exception as e:
             print(f"Failed to initialize TTS engine: {e}")
             return None
@@ -743,23 +747,22 @@ class ProjectManager:
         output_filename = "cloned_audiobook.mp3"
         output_path = os.path.join(self.root_dir, output_filename)
         temp_wav = os.path.join(self.root_dir, "temp_merge_combined.wav")
+        temp_output = os.path.join(self.root_dir, "cloned_audiobook.tmp.mp3")
         total_s = len(final_audio) / 1000.0
         try:
             final_audio.export(temp_wav, format="wav")
             del final_audio
             code, err = self._run_ffmpeg_with_progress(
                 [AudioSegment.converter or "ffmpeg", "-y", "-i", temp_wav,
-                 "-f", "mp3", "-b:a", AUDIOBOOK_MP3_BITRATE, output_path],
+                 "-f", "mp3", "-b:a", AUDIOBOOK_MP3_BITRATE, temp_output],
                 total_s, progress=cb("export"))
             if code != 0:
                 print(f"FFmpeg stderr: {err}")
                 return False, f"FFmpeg failed (exit {code})"
+            publish_file(temp_output, output_path)
         finally:
-            if os.path.exists(temp_wav):
-                try:
-                    os.remove(temp_wav)
-                except OSError:
-                    pass
+            remove_quietly(temp_wav)
+            remove_quietly(temp_output)
 
         return True, output_filename
 
@@ -781,39 +784,14 @@ class ProjectManager:
         last_chunk, last_seg, last_start = timeline[-1]
         total_duration_ms = last_start + len(last_seg)
 
-        # Phase 2 — Build per-speaker WAV tracks
-        speakers_ordered = []
-        seen = set()
+        # Phase 2 — Lines of each speaker, in order of appearance
+        lines = {}
         for chunk, segment, start_ms in timeline:
-            if chunk["speaker"] not in seen:
-                speakers_ordered.append(chunk["speaker"])
-                seen.add(chunk["speaker"])
-
-        speaker_tracks = {}
-        for speaker in speakers_ordered:
-            track_cursor = 0
-            track = AudioSegment.empty()
-
-            for chunk, segment, start_ms in timeline:
-                if chunk["speaker"] != speaker:
-                    continue
-                # Insert silence gap from current track position to this chunk's start
-                gap = start_ms - track_cursor
-                if gap > 0:
-                    track += AudioSegment.silent(duration=gap)
-                track += segment
-                track_cursor = start_ms + len(segment)
-
-            # Pad to total duration so all tracks are equal length
-            remaining = total_duration_ms - track_cursor
-            if remaining > 0:
-                track += AudioSegment.silent(duration=remaining)
-
-            speaker_tracks[speaker] = track
+            lines.setdefault(chunk["speaker"], []).append((segment, start_ms))
 
         # Phase 3 — Build LOF and labels content
         lof_lines = []
-        for speaker in speakers_ordered:
+        for speaker in lines:
             safe_name = sanitize_filename(speaker)
             lof_lines.append(f'file "{safe_name}.wav"')
         lof_content = "\n".join(lof_lines) + "\n"
@@ -827,19 +805,54 @@ class ProjectManager:
             label_lines.append(f"{start_sec:.6f}\t{end_sec:.6f}\t{label}")
         labels_content = "\n".join(label_lines) + "\n"
 
-        # Phase 4 — Zip everything
+        # Phase 4 — Zip everything. A track is as long as the whole book: each one
+        # goes straight into the zip, so that memory does not grow with the speakers.
         zip_path = os.path.join(self.root_dir, "audacity_export.zip")
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("project.lof", lof_content)
-            zf.writestr("labels.txt", labels_content)
+        temp_zip = os.path.join(self.root_dir, "audacity_export.tmp.zip")
+        try:
+            with zipfile.ZipFile(temp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+                zf.writestr("project.lof", lof_content)
+                zf.writestr("labels.txt", labels_content)
 
-            for speaker in speakers_ordered:
-                safe_name = sanitize_filename(speaker)
-                wav_buffer = io.BytesIO()
-                speaker_tracks[speaker].export(wav_buffer, format="wav")
-                zf.writestr(f"{safe_name}.wav", wav_buffer.getvalue())
+                for speaker, placed in lines.items():
+                    with zf.open(f"{sanitize_filename(speaker)}.wav", "w", force_zip64=True) as out:
+                        self._write_track(out, placed, total_duration_ms)
+            publish_file(temp_zip, zip_path)
+        finally:
+            remove_quietly(temp_zip)
 
         return True, zip_path
+
+    @staticmethod
+    def _write_track(out, placed, total_ms):
+        """Write a WAV of total_ms with every (segment, start_ms) at its place and silence elsewhere."""
+        rate = max(segment.frame_rate for segment, _ in placed)
+        channels = max(segment.channels for segment, _ in placed)
+        frame_bytes = channels * 2  # 16 bit
+        total = total_ms * rate // 1000
+
+        with wave.open(out, "wb") as wav:
+            wav.setnchannels(channels)
+            wav.setsampwidth(2)
+            wav.setframerate(rate)
+            wav.setnframes(total)  # a zip entry cannot go back to fix the header at the end
+
+            def silence(frames):
+                while frames > 0:
+                    step = min(frames, 1 << 18)
+                    wav.writeframesraw(bytes(step * frame_bytes))
+                    frames -= step
+
+            cursor = 0
+            for segment, start_ms in placed:
+                start = start_ms * rate // 1000
+                silence(start - cursor)
+                cursor = max(cursor, start)
+                data = segment.set_frame_rate(rate).set_channels(channels).set_sample_width(2).raw_data
+                data = data[:(total - cursor) * frame_bytes]  # the timeline rounds to milliseconds
+                wav.writeframesraw(data)
+                cursor += len(data) // frame_bytes
+            silence(total - cursor)
 
     def merge_m4b(self, per_chunk_chapters=False, metadata=None, progress=None):
         """Merge audio chunks into an M4B audiobook with chapter markers.
@@ -889,6 +902,7 @@ class ProjectManager:
         temp_wav = os.path.join(self.root_dir, "temp_m4b_combined.wav")
         meta_path = os.path.join(self.root_dir, "temp_m4b_meta.txt")
         output_path = os.path.join(self.root_dir, "audiobook.m4b")
+        temp_output = os.path.join(self.root_dir, "audiobook.tmp.m4b")
 
         try:
             final_audio.export(temp_wav, format="wav")
@@ -932,7 +946,7 @@ class ProjectManager:
                 "-c:a", "aac",
                 "-b:a", "128k",
                 "-movflags", "+faststart",
-                output_path
+                temp_output
             ]
             # No fixed 10-minute timeout any more: a whole novel takes longer
             # than that to encode, and the progress now shows it is moving.
@@ -940,14 +954,11 @@ class ProjectManager:
             if code != 0:
                 print(f"FFmpeg stderr: {err[-500:]}")
                 return False, f"FFmpeg failed (exit {code})"
+            publish_file(temp_output, output_path)
 
         finally:
-            for tmp in [temp_wav, meta_path]:
-                if os.path.exists(tmp):
-                    try:
-                        os.remove(tmp)
-                    except OSError:
-                        pass
+            for tmp in [temp_wav, meta_path, temp_output]:
+                remove_quietly(tmp)
 
         return True, "audiobook.m4b"
 

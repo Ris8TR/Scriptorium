@@ -1,4 +1,4 @@
-"""Names in requests, settings, jobs and line/audio pairing, on a throw-away copy of the app.
+"""Names in requests, settings, jobs, line/audio pairing, saving and exports, on a throw-away copy of the app.
 
 The app keeps its data next to its code, so app/ is copied to a temporary
 folder and imported from there: no test touches the real books or settings.
@@ -15,8 +15,11 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 import wave
+import zipfile
+from unittest import mock
 
 APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
 sys.path.insert(0, APP)
@@ -65,6 +68,28 @@ class ConfigPathTest(unittest.TestCase):
                 os.environ["ALEXANDRIA_CONFIG_PATH"] = old
 
 
+class DebugLogTest(unittest.TestCase):
+    """The answers of the LLM hold the text of the book: their logs must not grow forever."""
+
+    def test_log_is_rotated(self):
+        from utils import append_log
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "logs", "llm.log")
+            for i in range(100):
+                append_log(path, f"answer {i:03d} " + "\u00e8" * 500, max_bytes=5000, backups=2)
+            names = sorted(os.listdir(os.path.dirname(path)))
+            self.assertEqual(names, ["llm.log", "llm.log.1", "llm.log.2"])
+            for name in names:
+                self.assertLess(os.path.getsize(os.path.join(folder, "logs", name)), 7000)
+            with open(path, encoding="utf-8") as f:
+                self.assertIn("answer 099", f.read())
+
+    def test_scripts_use_the_rotated_log(self):
+        for script in ("generate_script.py", "review_script.py"):
+            with open(os.path.join(APP, script), encoding="utf-8") as f:
+                self.assertNotRegex(f.read(), r'open\([^)]*"a"', script)
+
+
 class PageEscapingTest(unittest.TestCase):
     def test_values_from_books_and_llm_are_escaped(self):
         with open(os.path.join(APP, "static", "index.html"), encoding="utf-8") as f:
@@ -80,6 +105,7 @@ class FakeEngine:
     """Writes one second of sound per character, so the length tells which text was spoken."""
     mode = "fake"
     during = None  # called while the audio is "being generated"
+    active = most_active = 0  # voice previews running at the same time
 
     def _write(self, path, text):
         with wave.open(path, "wb") as w:
@@ -91,9 +117,19 @@ class FakeEngine:
             hook, self.during = self.during, None
             hook()
 
-    def generate_voice(self, text, instruct, speaker, voice_config, path):
-        self._write(path, text)
+    def generate_voice(self, text, instruct_text, speaker, voice_config, output_path):
+        self._write(output_path, text)
         return True
+
+    def generate_voice_design(self, description, sample_text, language=None, seed=-1):
+        self.active += 1
+        self.most_active = max(self.most_active, self.active)
+        fd, path = tempfile.mkstemp(suffix=".wav", dir=self.previews)
+        os.close(fd)
+        time.sleep(0.05)
+        self._write(path, sample_text)
+        self.active -= 1
+        return path, 8000
 
     def generate_batch(self, chunks, voice_config, root, seed):
         for c in chunks:
@@ -138,6 +174,7 @@ class AppTest(unittest.TestCase):
 
     def setUp(self):
         self.pm.engine = FakeEngine()
+        self.pm.engine.previews = self.path("designed_voices")
         self.pm.save_chunks([
             {"id": i, "speaker": "NARRATOR", "text": "x" * (i + 1), "instruct": "", "status": "pending",
              "audio_path": None} for i in range(4)])
@@ -276,6 +313,263 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(kept), 1)
         with open(self.path(kept[0])) as f:
             self.assertEqual(f.read(), "{bad")
+
+    # ── Interrupted saves ────────────────────────────────────────────────
+
+    def assert_survives_interrupted_save(self, path, save):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"old": 1}')
+
+        def disk_full(data, f, **kwargs):
+            f.write('{"half')
+            raise OSError(28, "No space left on device")
+
+        with mock.patch("json.dump", disk_full), self.assertRaises(OSError):
+            save()
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), '{"old": 1}')
+
+    def test_interrupted_save_keeps_the_settings(self):
+        self.addCleanup(os.remove, self.app.CONFIG_PATH)
+        body = {"llm": {"base_url": "http://x/v1", "api_key": "k", "model_name": "m"}, "tts": {}}
+        self.assert_survives_interrupted_save(
+            self.app.CONFIG_PATH, lambda: self.http.post("/api/config", json=body))
+
+    def test_interrupted_save_keeps_the_current_book(self):
+        self.addCleanup(os.remove, self.path("state.json"))
+        self.assert_survives_interrupted_save(self.path("state.json"), lambda: self.app._save_state({"a": 1}))
+
+    def test_interrupted_save_keeps_the_dataset(self):
+        os.makedirs(self.path("dataset_builder", "kept"), exist_ok=True)
+        self.addCleanup(shutil.rmtree, self.path("dataset_builder", "kept"))
+        self.assert_survives_interrupted_save(
+            self.path("dataset_builder", "kept", "state.json"),
+            lambda: self.app._save_builder_state("kept", {"samples": []}))
+
+    def test_interrupted_save_keeps_the_script(self):
+        generate_script = importlib.import_module("generate_script")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.path("app"))  # the script is always started from there
+        self.assert_survives_interrupted_save(
+            self.app.SCRIPT_PATH, lambda: generate_script._write_script_output([{"text": "a"}]))
+
+    def test_review_saves_the_script_atomically(self):
+        with open(os.path.join(APP, "review_script.py"), encoding="utf-8") as f:
+            self.assertNotIn("json.dump(", f.read())
+
+    # ── Finished audiobook ───────────────────────────────────────────────
+
+    def encoder(self, code):
+        """Stands in for ffmpeg: writes something to the output file and exits with code."""
+        def run(cmd, total_seconds, progress=None, timeout=None):
+            with open(cmd[-1], "wb") as f:
+                f.write(b"new")
+            return code, "error"
+        return mock.patch.object(self.pm, "_run_ffmpeg_with_progress", run)
+
+    def read(self, name):
+        with open(self.path(name), "rb") as f:
+            return f.read()
+
+    def test_failed_merge_keeps_the_previous_audiobook(self):
+        self.pm.generate_chunks_batch([0, 1])
+        for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
+            with self.subTest(name=name), self.encoder(code=1):
+                with open(self.path(name), "wb") as f:
+                    f.write(b"old")
+                before = sorted(os.listdir(self.root))
+                self.assertFalse(merge()[0])
+                self.assertEqual(self.read(name), b"old")
+                self.assertEqual(sorted(os.listdir(self.root)), before)
+
+    def test_merge_replaces_an_audiobook_being_played(self):
+        self.pm.generate_chunks_batch([0, 1])
+        for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
+            with open(self.path(name), "wb") as f:
+                f.write(b"old")
+            with self.subTest(name=name), self.encoder(code=0), open(self.path(name), "rb"):
+                self.assertEqual(merge(), (True, name))
+                self.assertEqual(self.read(name), b"new")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_merge_with_the_real_encoder(self):
+        self.pm.generate_chunks_batch([0, 1])
+        for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
+            with self.subTest(name=name):
+                self.assertEqual(merge(), (True, name))
+                self.assertGreater(len(pydub.AudioSegment.from_file(self.path(name))), 3000)
+
+    # ── Audacity export ──────────────────────────────────────────────────
+
+    def make_lines(self, speakers, seconds):
+        """One line of WAV audio per speaker."""
+        os.makedirs(self.path("voicelines"), exist_ok=True)
+        chunks = []
+        for i, speaker in enumerate(speakers):
+            path = f"voicelines/line_{i}.wav"
+            with wave.open(self.path(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(8000)
+                w.writeframes(b"\1\2" * int(8000 * seconds))
+            chunks.append({"id": i, "speaker": speaker, "text": "t", "instruct": "", "status": "done",
+                           "audio_path": path, "pause_after": 500})
+        self.pm.save_chunks(chunks)
+
+    def test_audacity_tracks_are_aligned(self):
+        self.make_lines(["ANNA", "BOB", "ANNA"], 1)
+        ok, path = self.pm.export_audacity()
+        self.assertTrue(ok)
+        # 1 s per line and 0.5 s of pause: ANNA at 0 and 3 s, BOB at 1.5 s
+        expected = {"anna": [(0, 1), (3, 4)], "bob": [(1.5, 2.5)]}
+        with zipfile.ZipFile(path) as zf:
+            self.assertIsNone(zf.testzip())
+            names = {n.lower(): n for n in zf.namelist()}
+            self.assertEqual(set(names), {"project.lof", "labels.txt", "anna.wav", "bob.wav"})
+            for track, sounds in expected.items():
+                with zf.open(names[track + ".wav"]) as f, wave.open(io.BytesIO(f.read())) as w:
+                    self.assertEqual((w.getnchannels(), w.getsampwidth(), w.getframerate()), (1, 2, 8000))
+                    data = numpy.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+                wanted = numpy.zeros(4 * 8000, dtype="<i2")
+                for start, end in sounds:
+                    wanted[int(start * 8000):int(end * 8000)] = 0x0201
+                self.assertTrue(numpy.array_equal(data, wanted), track)
+
+    def test_audacity_memory_does_not_grow_with_the_speakers(self):
+        self.make_lines([f"S{i}" for i in range(30)], 10)  # 5 MB of sound, 150 MB in 30 full tracks
+        tracemalloc.start()
+        try:
+            self.assertTrue(self.pm.export_audacity()[0])
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak / 1e6, 30)
+
+    def test_failed_audacity_export_keeps_the_previous_one(self):
+        self.make_lines(["ANNA"], 1)
+        with open(self.path("audacity_export.zip"), "wb") as f:
+            f.write(b"old")
+        before = sorted(os.listdir(self.root))
+        with mock.patch.object(zipfile.ZipFile, "writestr", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                self.pm.export_audacity()
+        self.assertEqual(self.read("audacity_export.zip"), b"old")
+        self.assertEqual(sorted(os.listdir(self.root)), before)
+
+    # ── Logs ─────────────────────────────────────────────────────────────
+
+    def test_text_of_the_lines_is_not_logged(self):
+        with self.assertLogs(self.app.logger, "INFO") as logs:
+            r = self.http.post("/api/chunks/0", json={"text": "secret words", "instruct": "secret tone"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("secret", "\n".join(logs.output))
+
+    # ── Voice previews ───────────────────────────────────────────────────
+
+    def adapters(self):
+        """One adapter of the user and one built-in adapter still to download."""
+        os.makedirs(self.path("lora_models", "mine"), exist_ok=True)
+        with open(self.app.LORA_MODELS_MANIFEST, "w") as f:
+            json.dump([{"id": "mine", "name": "mine"}], f)
+        self.addCleanup(os.remove, self.app.LORA_MODELS_MANIFEST)
+        patch = mock.patch.object(self.app, "fetch_builtin_manifest", lambda folder: [{"id": "far", "name": "far"}])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    PREVIEWS = {
+        "design": ("/api/voice_design/preview", {"description": "d", "sample_text": "aa"}),
+        "lora test": ("/api/lora/test", {"adapter_id": "mine", "text": "aa"}),
+        "lora preview": ("/api/lora/preview/mine", {}),
+        "dataset sample": ("/api/dataset_builder/generate_sample",
+                           {"description": "", "text": "aa", "dataset_name": "previews", "sample_index": 0}),
+        "download": ("/api/lora/download/far", {}),
+    }
+
+    def test_page_answers_during_a_preview(self):
+        self.adapters()
+        self.addCleanup(shutil.rmtree, self.path("dataset_builder", "previews"), True)
+        with TestClient(self.app.app, base_url="http://127.0.0.1:4200") as http:  # one event loop, as in the server
+            for name, (url, body) in self.PREVIEWS.items():
+                with self.subTest(name=name):
+                    gate, started, answered, codes = threading.Event(), threading.Event(), threading.Event(), []
+
+                    def wait_for_gate(*_):
+                        started.set()
+                        gate.wait(10)
+
+                    self.pm.engine.during = wait_for_gate
+                    with mock.patch.object(self.app, "download_builtin_adapter", wait_for_gate):
+                        threads = [threading.Thread(target=lambda: codes.append(http.post(url, json=body).status_code)),
+                                   threading.Thread(target=lambda: (http.get("/api/status/audio"), answered.set()))]
+                        threads[0].start()
+                        self.assertTrue(started.wait(10))
+                        threads[1].start()
+                        in_time = answered.wait(2)
+                        gate.set()
+                        for t in threads:
+                            t.join(10)
+                    self.assertTrue(in_time, "the page was blocked")
+                    self.assertEqual(codes, [200])
+
+    def test_previews_run_one_at_a_time(self):
+        codes = []
+        with TestClient(self.app.app, base_url="http://127.0.0.1:4200") as http:
+            url, body = self.PREVIEWS["design"]
+            threads = [threading.Thread(target=lambda: codes.append(http.post(url, json=body).status_code))
+                       for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        self.assertEqual(codes, [200] * 4)
+        self.assertEqual(self.pm.engine.most_active, 1)
+
+    def sample(self, during):
+        self.http.post("/api/dataset_builder/create", json={"name": "edited"})
+        self.addCleanup(shutil.rmtree, self.path("dataset_builder", "edited"), True)
+        self.http.post("/api/dataset_builder/update_rows", json={"name": "edited", "rows": [{"text": "aa"}]})
+        self.pm.engine.during = during
+        return self.http.post("/api/dataset_builder/generate_sample", json={
+            "description": "", "text": "aa", "dataset_name": "edited", "sample_index": 0})
+
+    def test_sample_row_edited_during_its_generation(self):
+        r = self.sample(lambda: self.http.post(
+            "/api/dataset_builder/update_rows", json={"name": "edited", "rows": [{"text": "bb"}]}))
+        self.assertEqual(r.status_code, 409)
+        row = self.app._load_builder_state("edited")["samples"][0]
+        self.assertEqual((row["text"], row["status"]), ("bb", "pending"))
+
+    def test_sample_row_first_saved_during_its_generation(self):
+        self.http.post("/api/dataset_builder/create", json={"name": "unsaved"})
+        self.addCleanup(shutil.rmtree, self.path("dataset_builder", "unsaved"), True)
+        self.pm.engine.during = lambda: self.http.post(
+            "/api/dataset_builder/update_rows", json={"name": "unsaved", "rows": [{"text": "aa"}]})
+        r = self.http.post("/api/dataset_builder/generate_sample", json={
+            "description": "", "text": "aa", "dataset_name": "unsaved", "sample_index": 0})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.app._load_builder_state("unsaved")["samples"][0]["status"], "done")
+
+    def test_dataset_deleted_during_a_sample(self):
+        r = self.sample(lambda: self.http.delete("/api/dataset_builder/edited"))
+        self.assertEqual(r.status_code, 404)
+        self.assertFalse(os.path.exists(self.path("dataset_builder", "edited")))
+
+    def test_engine_is_created_once(self):
+        created = []
+
+        class SlowEngine(FakeEngine):
+            def __init__(self, config):
+                time.sleep(0.1)
+                created.append(self)
+
+        self.pm.engine = None
+        with mock.patch.object(sys.modules["project"], "TTSEngine", SlowEngine):
+            threads = [threading.Thread(target=self.pm.get_engine) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(len(created), 1)
 
     # ── Jobs ─────────────────────────────────────────────────────────────
 

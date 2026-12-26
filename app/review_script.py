@@ -9,7 +9,7 @@ import prompt_library
 import time
 
 import script_progress as sp
-from utils import apply_llm_thinking, config_path as settings_path, reasoning_text, atomic_json_write, msg, msg_text
+from utils import append_log, apply_llm_thinking, config_path as settings_path, reasoning_text, atomic_json_write, msg, msg_text
 from generate_script import clean_json_string, repair_json_array, salvage_json_entries, sanitize_speakers
 
 # A reviewed batch must keep at least this share of the original words (the
@@ -155,19 +155,14 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches,
             usage = getattr(response, 'usage', None)
 
             # Log raw response
-            log_dir = os.path.join(os.path.dirname(__file__), "..", "logs")
-            os.makedirs(log_dir, exist_ok=True)
-            log_path = os.path.join(log_dir, "review_responses.log")
-            with open(log_path, "a", encoding="utf-8") as lf:
-                lf.write(f"\n{'='*80}\n")
-                lf.write(f"BATCH {batch_num}/{total_batches} | attempt {attempt + 1} | finish_reason={finish_reason}\n")
-                if usage:
-                    lf.write(f"tokens: prompt={getattr(usage, 'prompt_tokens', '?')} completion={getattr(usage, 'completion_tokens', '?')}\n")
-                if reasoning:
-                    lf.write(f"hidden reasoning: {len(reasoning)} chars\n")
-                lf.write(f"{'─'*80}\n")
-                lf.write(text)
-                lf.write(f"\n{'='*80}\n")
+            log = [f"BATCH {batch_num}/{total_batches} | attempt {attempt + 1} | finish_reason={finish_reason}"]
+            if usage:
+                log.append(f"tokens: prompt={getattr(usage, 'prompt_tokens', '?')} "
+                           f"completion={getattr(usage, 'completion_tokens', '?')}")
+            if reasoning:
+                log.append(f"hidden reasoning: {len(reasoning)} chars")
+            append_log(os.path.join(os.path.dirname(__file__), "..", "logs", "review_responses.log"),
+                       "\n".join(["", "=" * 80, *log, "─" * 80, text, "=" * 80, ""]))
 
             print(f"  finish_reason={finish_reason}", end="")
             if usage:
@@ -583,8 +578,7 @@ def main():
         print("\nNarrator merging: disabled (enable in Setup > Advanced)")
 
     # Write corrected script
-    with open(script_path, "w", encoding="utf-8") as f:
-        json.dump(all_corrected, f, indent=2, ensure_ascii=False)
+    atomic_json_write(all_corrected, script_path)
 
     # Delete chunks.json so editor regenerates
     chunks_path = os.path.join(os.path.dirname(__file__), "..", "chunks.json")

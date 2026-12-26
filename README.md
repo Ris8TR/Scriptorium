@@ -585,7 +585,7 @@ Download your completed audiobook as MP3, export as **M4B** with chapter markers
 
 - **Download MP3** - Standard merged audiobook
 - **Export M4B** - AAC audiobook with chapter markers. For an EPUB they are the chapters of the book, with the titles shown in the Editor tab (chapters the table of contents only numbers get the title below the number: "1. Home"). For plain text the chapters are detected from headings in the script (e.g. "Chapter 1", "Prologue"). Toggle **One chapter per chunk** for fine-grained navigation where every line becomes its own chapter
-- **Export to Audacity** - Zip with per-speaker WAV tracks. Unzip and open `project.lof` in Audacity to load all tracks, then import `labels.txt` via File > Import > Labels for chunk annotations.
+- **Export to Audacity** - Zip with per-speaker WAV tracks. Unzip and open `project.lof` in Audacity to load all tracks, then import `labels.txt` via File > Import > Labels for chunk annotations. Every track is as long as the whole book: once unzipped, each speaker takes about 170 MB per hour of audiobook.
 
 > **Note:** Some Linux audiobook players (e.g. Cozy) have limited M4B support and may not detect the file. The M4B output has been tested with VLC, Haruna, and Audiobookshelf.
 

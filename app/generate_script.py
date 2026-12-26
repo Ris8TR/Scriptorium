@@ -9,7 +9,7 @@ from openai import OpenAI
 import languages
 import prompt_library
 import script_progress as sp
-from utils import apply_llm_thinking, config_path as settings_path, loads_llm_json, reasoning_text, msg, msg_text
+from utils import append_log, apply_llm_thinking, atomic_json_write, config_path as settings_path, loads_llm_json, reasoning_text, msg, msg_text
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PROGRESS_PATH = sp.progress_path(ROOT_DIR)
@@ -378,19 +378,13 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
                              f"completion={getattr(usage, 'completion_tokens', '?')}") if usage else ""
 
             # Log raw response for debugging
-            log_dir = os.path.join(os.path.dirname(__file__), "..", "logs")
-            os.makedirs(log_dir, exist_ok=True)
-            log_path = os.path.join(log_dir, "llm_responses.log")
-            with open(log_path, "a", encoding="utf-8") as lf:
-                lf.write(f"\n{'='*80}\n")
-                lf.write(f"CHUNK {chunk_num}/{total_chunks} | attempt {attempt + 1} | finish_reason={finish_reason}\n")
-                if usage_str:
-                    lf.write(f"tokens: {usage_str}\n")
-                if reasoning:
-                    lf.write(f"hidden reasoning: {len(reasoning)} characters\n")
-                lf.write(f"{'─'*80}\n")
-                lf.write(text)
-                lf.write(f"\n{'='*80}\n")
+            log = [f"CHUNK {chunk_num}/{total_chunks} | attempt {attempt + 1} | finish_reason={finish_reason}"]
+            if usage_str:
+                log.append(f"tokens: {usage_str}")
+            if reasoning:
+                log.append(f"hidden reasoning: {len(reasoning)} characters")
+            append_log(os.path.join(os.path.dirname(__file__), "..", "logs", "llm_responses.log"),
+                       "\n".join(["", "=" * 80, *log, "─" * 80, text, "=" * 80, ""]))
 
             info["finish_reason"] = finish_reason
             print(f"  finish_reason={finish_reason}", end="")
@@ -468,8 +462,7 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
 def _write_script_output(all_entries):
     """Write annotated_script.json and clear stale chunks.json."""
     output_path = os.path.join("..", "annotated_script.json")
-    with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(all_entries, f, indent=2, ensure_ascii=False)
+    atomic_json_write(all_entries, output_path)
 
     chunks_path = os.path.join("..", "chunks.json")
     if os.path.exists(chunks_path):

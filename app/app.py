@@ -30,7 +30,7 @@ import xml.etree.ElementTree as ET
 from math import ceil
 
 # Import ProjectManager
-from project import ProjectManager
+from project import ProjectManager, LINE_CHANGED
 import languages
 import prompt_library
 from hf_utils import fetch_builtin_manifest, download_builtin_adapter, is_adapter_downloaded
@@ -487,6 +487,23 @@ def _start_job(task_name: str, job, busy_detail: str):
         raise
 
 
+# The endpoints that generate a preview or download an adapter are plain "def":
+# FastAPI runs them in a thread and the page keeps answering. They could then
+# overlap, so previews take turns on the GPU and downloads wait for each other.
+_preview_lock = threading.Lock()
+_download_lock = threading.Lock()
+_builder_lock = threading.Lock()  # state.json of a dataset: read, change, save
+
+
+def _unload_engine(reason: str):
+    """Free the GPU for another program, once the preview in progress has finished."""
+    with _preview_lock:
+        if project_manager.engine is not None:
+            logger.info(f"Unloading TTS engine for {reason}...")
+            project_manager.engine = None
+            gc.collect()
+
+
 def _refuse_while_generating_audio():
     """Audio is stored by line number: no line may move while some are being generated."""
     if process_state["audio"]["running"] or _single_lines_running:
@@ -680,8 +697,7 @@ async def save_config(config: AppConfig):
     for key, value in (data.get("prompts") or {}).items():
         if key in prompt_library.CONFIG_KEYS and prompt_library.is_default(key, value):
             data["prompts"][key] = ""
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    atomic_json_write(data, CONFIG_PATH)
     # Reset engine so it picks up new TTS settings on next use
     project_manager.engine = None
     return {"status": "saved"}
@@ -698,8 +714,7 @@ def _load_state():
 
 
 def _save_state(state):
-    with open(os.path.join(ROOT_DIR, "state.json"), "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
+    atomic_json_write(state, os.path.join(ROOT_DIR, "state.json"))
 
 
 def _chapters_path_for(txt_path: str) -> str:
@@ -1072,7 +1087,7 @@ async def get_voices():
 
 
 @app.post("/api/generate_personas")
-async def generate_personas(request: GeneratePersonasRequest = GeneratePersonasRequest()):
+def generate_personas(request: GeneratePersonasRequest = GeneratePersonasRequest()):
     """Generate LLM-derived voice persona descriptions and VoiceDesign previews.
 
     This runs `app/generate_personas.py` which:
@@ -1085,10 +1100,7 @@ async def generate_personas(request: GeneratePersonasRequest = GeneratePersonasR
         raise HTTPException(status_code=400, detail="Persona generation already running")
 
     # Unload TTS engine to free GPU for the subprocess
-    if project_manager.engine is not None:
-        logger.info("Unloading TTS engine for persona generation...")
-        project_manager.engine = None
-        gc.collect()
+    _unload_engine("persona generation")
 
     command = [sys.executable, "-u", "generate_personas.py"]
     if request.advanced:
@@ -1213,11 +1225,10 @@ async def restore_chunk(request: ChunkRestoreRequest):
 @app.post("/api/chunks/{index}")
 async def update_chunk(index: int, update: ChunkUpdate):
     data = update.model_dump(exclude_unset=True)
-    logger.info(f"Updating chunk {index} with data: {data}")
     chunk = project_manager.update_chunk(index, data)
     if not chunk:
         raise HTTPException(status_code=404, detail="Chunk not found")
-    logger.info(f"Chunk {index} updated, instruct is now: '{chunk.get('instruct', '')}'")
+    logger.info(f"Chunk {index} updated: {', '.join(data)}")  # never the text of the book
     return chunk
 
 @app.post("/api/chunks/{index}/insert")
@@ -1353,12 +1364,13 @@ async def merge_audio_endpoint():
     return {"status": "started"}
 
 @app.post("/api/unload")
-async def unload_models_endpoint():
+def unload_models_endpoint():
     """Manually free cached TTS models from VRAM."""
     engine = project_manager.engine
     if engine is None:
         return {"status": "noop", "unloaded": []}
-    unloaded = engine.unload_models()
+    with _preview_lock:
+        unloaded = engine.unload_models()
     return {"status": "ok", "unloaded": unloaded}
 
 @app.post("/api/export_audacity")
@@ -1861,18 +1873,19 @@ def _save_manifest(path, manifest):
     atomic_json_write(manifest, path)
 
 @app.post("/api/voice_design/preview")
-async def voice_design_preview(request: VoiceDesignPreviewRequest):
+def voice_design_preview(request: VoiceDesignPreviewRequest):
     """Generate a preview voice from a text description."""
     engine = project_manager.get_engine()
     if not engine:
         raise HTTPException(status_code=500, detail="Failed to initialize TTS engine")
 
     try:
-        wav_path, sr = engine.generate_voice_design(
-            description=request.description,
-            sample_text=request.sample_text,
-            language=request.language,
-        )
+        with _preview_lock:
+            wav_path, sr = engine.generate_voice_design(
+                description=request.description,
+                sample_text=request.sample_text,
+                language=request.language,
+            )
         # Return relative URL for the static mount
         filename = os.path.basename(wav_path)
         return {"status": "ok", "audio_url": f"/designed_voices/previews/{filename}"}
@@ -2569,7 +2582,7 @@ async def lora_delete_dataset(dataset_id: str):
     return {"status": "deleted", "dataset_id": dataset_id}
 
 @app.post("/api/lora/train")
-async def lora_start_training(request: LoraTrainingRequest):
+def lora_start_training(request: LoraTrainingRequest):
     """Start LoRA training as a subprocess."""
     if process_state["lora_training"]["running"]:
         raise HTTPException(status_code=400, detail="LoRA training already running")
@@ -2588,10 +2601,7 @@ async def lora_start_training(request: LoraTrainingRequest):
     output_dir = os.path.join(LORA_MODELS_DIR, adapter_id)
 
     # Unload TTS engine to free GPU
-    if project_manager.engine is not None:
-        logger.info("Unloading TTS engine for LoRA training...")
-        project_manager.engine = None
-        gc.collect()
+    _unload_engine("LoRA training")
 
     # Build subprocess command
     command = [
@@ -2682,8 +2692,17 @@ async def lora_delete_model(adapter_id: str):
     logger.info(f"LoRA adapter deleted: {adapter_id}")
     return {"status": "deleted", "adapter_id": adapter_id}
 
+def _ensure_builtin_adapter(adapter_id: str) -> bool:
+    """Download a built-in adapter unless it is complete; returns whether it was downloaded now."""
+    with _download_lock:
+        if is_adapter_downloaded(adapter_id, BUILTIN_LORA_DIR):
+            return False
+        download_builtin_adapter(adapter_id, BUILTIN_LORA_DIR)
+        return True
+
+
 @app.post("/api/lora/download/{adapter_id}")
-async def lora_download_builtin(adapter_id: str):
+def lora_download_builtin(adapter_id: str):
     """Download a built-in LoRA adapter from HuggingFace."""
     manifest = fetch_builtin_manifest(BUILTIN_LORA_DIR)
     hf_name = adapter_id.replace("builtin_", "", 1)
@@ -2691,11 +2710,9 @@ async def lora_download_builtin(adapter_id: str):
     if not entry:
         raise HTTPException(status_code=404, detail=f"Unknown built-in adapter: {adapter_id}")
 
-    if is_adapter_downloaded(adapter_id, BUILTIN_LORA_DIR):
-        return {"status": "already_downloaded", "adapter_id": adapter_id}
-
     try:
-        download_builtin_adapter(adapter_id, BUILTIN_LORA_DIR)
+        if not _ensure_builtin_adapter(adapter_id):
+            return {"status": "already_downloaded", "adapter_id": adapter_id}
         logger.info(f"Built-in adapter downloaded: {adapter_id}")
         return {"status": "downloaded", "adapter_id": adapter_id}
     except Exception as e:
@@ -2703,7 +2720,7 @@ async def lora_download_builtin(adapter_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/lora/test")
-async def lora_test_model(request: LoraTestRequest):
+def lora_test_model(request: LoraTestRequest):
     """Generate test audio using a LoRA adapter (built-in or user-trained)."""
     # Check both manifests
     builtin = _load_builtin_lora_manifest()
@@ -2721,10 +2738,9 @@ async def lora_test_model(request: LoraTestRequest):
         adapter_dir = os.path.join(LORA_MODELS_DIR, request.adapter_id)
         audio_url_prefix = f"/lora_models/{request.adapter_id}"
 
-    if not os.path.isdir(adapter_dir) and is_builtin:
+    if is_builtin:
         try:
-            download_builtin_adapter(request.adapter_id, BUILTIN_LORA_DIR)
-            adapter_dir = os.path.join(BUILTIN_LORA_DIR, request.adapter_id)
+            _ensure_builtin_adapter(request.adapter_id)
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Auto-download failed: {e}")
     elif not os.path.isdir(adapter_dir):
@@ -2744,13 +2760,14 @@ async def lora_test_model(request: LoraTestRequest):
             "adapter_path": adapter_dir,
         }
         voice_config = {"_lora_test_": voice_data}
-        engine.generate_voice(
-            text=request.text,
-            instruct_text=request.instruct or "",
-            speaker="_lora_test_",
-            voice_config=voice_config,
-            output_path=output_path,
-        )
+        with _preview_lock:
+            engine.generate_voice(
+                text=request.text,
+                instruct_text=request.instruct or "",
+                speaker="_lora_test_",
+                voice_config=voice_config,
+                output_path=output_path,
+            )
 
         return {
             "status": "ok",
@@ -2763,7 +2780,7 @@ async def lora_test_model(request: LoraTestRequest):
 LORA_PREVIEW_TEXT = "The ancient library stood at the crossroads of two forgotten paths, its weathered stone walls covered in ivy that had been growing for centuries."
 
 @app.post("/api/lora/preview/{adapter_id}")
-async def lora_preview(adapter_id: str):
+def lora_preview(adapter_id: str):
     """Generate or return cached preview audio for a LoRA adapter."""
     builtin = _load_builtin_lora_manifest()
     user_trained = _load_manifest(LORA_MODELS_MANIFEST)
@@ -2780,10 +2797,9 @@ async def lora_preview(adapter_id: str):
         adapter_dir = os.path.join(LORA_MODELS_DIR, adapter_id)
         url_prefix = f"/lora_models/{adapter_id}"
 
-    if not os.path.isdir(adapter_dir) and is_builtin:
+    if is_builtin:
         try:
-            download_builtin_adapter(adapter_id, BUILTIN_LORA_DIR)
-            adapter_dir = os.path.join(BUILTIN_LORA_DIR, adapter_id)
+            _ensure_builtin_adapter(adapter_id)
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Auto-download failed: {e}")
     elif not os.path.isdir(adapter_dir):
@@ -2807,13 +2823,15 @@ async def lora_preview(adapter_id: str):
             "adapter_path": adapter_dir,
         }
         voice_config = {"_lora_preview_": voice_data}
-        engine.generate_voice(
-            text=LORA_PREVIEW_TEXT,
-            instruct_text="",
-            speaker="_lora_preview_",
-            voice_config=voice_config,
-            output_path=preview_path,
-        )
+        with _preview_lock:
+            if not os.path.exists(preview_path):  # made by a second click meanwhile
+                engine.generate_voice(
+                    text=LORA_PREVIEW_TEXT,
+                    instruct_text="",
+                    speaker="_lora_preview_",
+                    voice_config=voice_config,
+                    output_path=preview_path,
+                )
         return {"status": "generated", "audio_url": f"{url_prefix}/preview_sample.wav"}
     except Exception as e:
         logger.error(f"LoRA preview generation failed: {e}")
@@ -2841,8 +2859,7 @@ def _save_builder_state(name, state):
     """Save per-sample state to dataset builder working directory."""
     work_dir = _child(DATASET_BUILDER_DIR, name)
     os.makedirs(work_dir, exist_ok=True)
-    with open(os.path.join(work_dir, "state.json"), "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, ensure_ascii=False)
+    atomic_json_write(state, os.path.join(work_dir, "state.json"))
 
 @app.get("/api/dataset_builder/list")
 async def dataset_builder_list():
@@ -2875,50 +2892,52 @@ async def dataset_builder_create(request: DatasetBuilderCreateRequest):
     return {"name": safe_name}
 
 @app.post("/api/dataset_builder/update_meta")
-async def dataset_builder_update_meta(request: DatasetBuilderUpdateMetaRequest):
+def dataset_builder_update_meta(request: DatasetBuilderUpdateMetaRequest):
     """Update project description and global seed without touching samples."""
     safe_name = _sanitize_name(request.name)
     work_dir = os.path.join(DATASET_BUILDER_DIR, safe_name)
     if not os.path.exists(work_dir):
         raise HTTPException(status_code=404, detail="Project not found")
-    state = _load_builder_state(safe_name)
-    state["description"] = request.description
-    state["global_seed"] = request.global_seed
-    _save_builder_state(safe_name, state)
+    with _builder_lock:
+        state = _load_builder_state(safe_name)
+        state["description"] = request.description
+        state["global_seed"] = request.global_seed
+        _save_builder_state(safe_name, state)
     return {"status": "ok"}
 
 @app.post("/api/dataset_builder/update_rows")
-async def dataset_builder_update_rows(request: DatasetBuilderUpdateRowsRequest):
+def dataset_builder_update_rows(request: DatasetBuilderUpdateRowsRequest):
     """Update row definitions, preserving existing generation status/audio."""
     safe_name = _sanitize_name(request.name)
     work_dir = os.path.join(DATASET_BUILDER_DIR, safe_name)
     if not os.path.exists(work_dir):
         raise HTTPException(status_code=404, detail="Project not found")
-    state = _load_builder_state(safe_name)
-    existing = state.get("samples", [])
-    # Merge: keep status/audio_url from existing samples where text unchanged
-    new_samples = []
-    for i, row in enumerate(request.rows):
-        sample = {
-            "emotion": row.get("emotion", ""),
-            "text": row.get("text", "").strip(),
-            "seed": row.get("seed", ""),
-            "status": "pending",
-            "audio_url": None,
-        }
-        if i < len(existing):
-            old = existing[i]
-            # Preserve generation state if text unchanged (trimmed comparison)
-            if old.get("text", "").strip() == sample["text"]:
-                sample["status"] = old.get("status", "pending")
-                sample["audio_url"] = old.get("audio_url")
-        new_samples.append(sample)
-    state["samples"] = new_samples
-    _save_builder_state(safe_name, state)
+    with _builder_lock:
+        state = _load_builder_state(safe_name)
+        existing = state.get("samples", [])
+        # Merge: keep status/audio_url from existing samples where text unchanged
+        new_samples = []
+        for i, row in enumerate(request.rows):
+            sample = {
+                "emotion": row.get("emotion", ""),
+                "text": row.get("text", "").strip(),
+                "seed": row.get("seed", ""),
+                "status": "pending",
+                "audio_url": None,
+            }
+            if i < len(existing):
+                old = existing[i]
+                # Preserve generation state if text unchanged (trimmed comparison)
+                if old.get("text", "").strip() == sample["text"]:
+                    sample["status"] = old.get("status", "pending")
+                    sample["audio_url"] = old.get("audio_url")
+            new_samples.append(sample)
+        state["samples"] = new_samples
+        _save_builder_state(safe_name, state)
     return {"status": "ok", "sample_count": len(new_samples)}
 
 @app.post("/api/dataset_builder/generate_sample")
-async def dataset_builder_generate_sample(request: DatasetSampleGenRequest):
+def dataset_builder_generate_sample(request: DatasetSampleGenRequest):
     """Generate a single dataset sample using VoiceDesign."""
     work_dir = _child(DATASET_BUILDER_DIR, request.dataset_name)
     engine = project_manager.get_engine()
@@ -2927,52 +2946,59 @@ async def dataset_builder_generate_sample(request: DatasetSampleGenRequest):
 
     os.makedirs(work_dir, exist_ok=True)
 
-    try:
-        wav_path, sr = engine.generate_voice_design(
-            description=request.description,
-            sample_text=request.text,
-            seed=request.seed,
-        )
+    def row_text(samples):
+        return samples[request.sample_index].get("text") if request.sample_index < len(samples) else None
 
-        dest_filename = f"sample_{request.sample_index:03d}.wav"
-        dest_path = os.path.join(work_dir, dest_filename)
-        shutil.copy2(wav_path, dest_path)
-
-        # Update state (cache-bust URL so browser loads fresh audio on regen)
-        cache_bust = int(time.time())
-        audio_url = f"/dataset_builder/{request.dataset_name}/{dest_filename}?t={cache_bust}"
+    def save_sample(sample):
         state = _load_builder_state(request.dataset_name)
         samples = state.get("samples", [])
         # Ensure list is large enough
         while len(samples) <= request.sample_index:
             samples.append({"status": "pending"})
-        existing_sample = samples[request.sample_index] if request.sample_index < len(samples) else {}
-        samples[request.sample_index] = {
-            **existing_sample,
+        samples[request.sample_index] = {**samples[request.sample_index], **sample}
+        state["samples"] = samples
+        _save_builder_state(request.dataset_name, state)
+
+    text_before = row_text(_load_builder_state(request.dataset_name)["samples"])
+    wav_path = error = None
+    try:
+        with _preview_lock:
+            wav_path, sr = engine.generate_voice_design(
+                description=request.description,
+                sample_text=request.text,
+                seed=request.seed,
+            )
+    except Exception as e:
+        logger.error(f"Dataset builder sample generation failed: {e}")
+        error = str(e)
+
+    with _builder_lock:
+        # The page can edit the rows or delete the project during the generation
+        if not os.path.isdir(work_dir):
+            raise HTTPException(status_code=404, detail="Project not found")
+        text_now = row_text(_load_builder_state(request.dataset_name)["samples"])
+        if text_now not in (text_before, request.text.strip()):
+            raise HTTPException(status_code=409, detail=LINE_CHANGED)
+        if error is not None:
+            save_sample({"status": "error", "error": error})
+            raise HTTPException(status_code=500, detail=error)
+
+        dest_filename = f"sample_{request.sample_index:03d}.wav"
+        shutil.copy2(wav_path, os.path.join(work_dir, dest_filename))
+        # Cache-bust URL so browser loads fresh audio on regen
+        audio_url = f"/dataset_builder/{request.dataset_name}/{dest_filename}?t={int(time.time())}"
+        save_sample({
             "status": "done",
             "audio_url": audio_url,
             "text": request.text.strip(),
             "description": request.description,
-        }
-        state["samples"] = samples
-        _save_builder_state(request.dataset_name, state)
+        })
 
-        return {
-            "status": "done",
-            "sample_index": request.sample_index,
-            "audio_url": audio_url,
-        }
-    except Exception as e:
-        logger.error(f"Dataset builder sample generation failed: {e}")
-        # Mark as error in state
-        state = _load_builder_state(request.dataset_name)
-        samples = state.get("samples", [])
-        while len(samples) <= request.sample_index:
-            samples.append({"status": "pending"})
-        samples[request.sample_index] = {"status": "error", "error": str(e)}
-        state["samples"] = samples
-        _save_builder_state(request.dataset_name, state)
-        raise HTTPException(status_code=500, detail=str(e))
+    return {
+        "status": "done",
+        "sample_index": request.sample_index,
+        "audio_url": audio_url,
+    }
 
 @app.post("/api/dataset_builder/generate_batch")
 async def dataset_builder_generate_batch(request: DatasetBatchGenRequest):
@@ -3174,12 +3200,13 @@ async def dataset_builder_save(request: DatasetSaveRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.delete("/api/dataset_builder/{name}")
-async def dataset_builder_delete(name: str):
+def dataset_builder_delete(name: str):
     """Discard a dataset builder working project."""
     work_dir = _child(DATASET_BUILDER_DIR, name)
     if not os.path.exists(work_dir):
         raise HTTPException(status_code=404, detail="Dataset builder project not found")
-    shutil.rmtree(work_dir, ignore_errors=True)
+    with _builder_lock:
+        shutil.rmtree(work_dir, ignore_errors=True)
     logger.info(f"Dataset builder project discarded: {name}")
     return {"status": "deleted", "name": name}
 
