@@ -192,15 +192,17 @@ def salvage_json_entries(json_text):
 
 def fix_mojibake(text):
     """Fix common mojibake characters resulting from CP1252-as-UTF8."""
+    # Written as codes: the characters look like plain quotes and are easily mixed up
     replacements = {
-        'â€™': ''',  # Right single quote
-        'â€˜': ''',  # Left single quote
-        'â€œ': '"',  # Left double quote
-        'â€\x9d': '"', # Right double quote
-        'â€?': '"', # Sometimes ? if undefined
-        'â€"': '—',  # Em dash
-        'â€"': '–',  # En dash
-        'â€¦': '…',  # Ellipsis
+        '\u00e2\u20ac\u2122': "'",       # Right single quote, apostrophe
+        '\u00e2\u20ac\u02dc': "'",       # Left single quote
+        '\u00e2\u20ac\u0153': '"',       # Left double quote
+        '\u00e2\u20ac\x9d': '"',         # Right double quote
+        '\u00e2\u20ac?': '"',            # Sometimes ? if undefined
+        '\u00e2\u20ac\u201d': '\u2014',  # Em dash
+        '\u00e2\u20ac\u201c': '\u2013',  # En dash
+        '\u00e2\u20ac"': '\u2013',       # Dash whose last character became a plain quote
+        '\u00e2\u20ac\u00a6': '\u2026',  # Ellipsis
     }
 
     for bad, good in replacements.items():
