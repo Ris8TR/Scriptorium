@@ -34,8 +34,8 @@ Click a section to open it.
 
 #### ✍️ Writing the script
 
-- **Choose the EPUB chapters** — an uploaded EPUB is split into chapters (titles from the EPUB 3 navigation document, the EPUB 2 NCX, the first heading or the document title). The Script tab lists them with their length and estimated narration time; only the ticked chapters go into the script, and so into the audio.
-- **Chapters in the audio too** — every line of the script is matched with its EPUB chapter, so the Editor can show, play and generate one chapter at a time and the M4B is divided into the chapters of the book, with their titles (editable). It also works on audio generated before this feature, with nothing to regenerate
+- **Choose the chapters (EPUB and PDF)** — an uploaded book is split into chapters. EPUB titles come from the EPUB 3 navigation document, the EPUB 2 NCX, the first heading or the document title; PDF ones from the bookmarks or from the headings in the text. The Script tab lists them with their length and estimated narration time; only the ticked chapters go into the script, and so into the audio.
+- **Chapters in the audio too** — every line of the script is matched with its chapter, so the Editor shows the chapter titles between the lines, moves to the previous or next chapter and can play and generate one chapter at a time, and the MP3 and the M4B are divided into the chapters of the book, with their titles (editable). It also works on audio generated before this feature, with nothing to regenerate
 - **Resumable script generation** — every chunk is saved to `script_progress.json` as soon as the LLM answers. The *Script progress* panel shows each chunk, the passages of the book that seem to be missing from the script, and lets you resume after a crash, regenerate only the chunks with problems, or use the partial script.
 - **Stop and resume** — script generation can be stopped from the UI; finished chunks stay saved. After several chunks in a row fail because the LLM server cannot be reached, the run stops by itself instead of going through the whole book.
 - **Claude as script writer** (optional) — the Anthropic API can generate the script instead of a local LLM, with structured outputs, prompt caching and a cost estimate per chunk (`app/claude_backend.py`). Review and voices keep using the local LLM.
@@ -119,7 +119,7 @@ Click a section to open it.
 - **Combined Audiobook** - Single MP3 with all voices and natural pauses
 - **Individual Voicelines** - Separate MP3 per line for DAW editing (Audacity, etc.)
 - **Audacity Export** - One-click zip with per-speaker WAV tracks, LOF project file, and labels for automatic multi-track import into Audacity
-- **M4B Audiobook** - M4B (AAC) divided into the chapters of the EPUB, for audiobook players (Audiobookshelf, Apple Books, VLC, etc.); for other books the chapters are found from the headings
+- **M4B Audiobook** - M4B (AAC) divided into the chapters of the EPUB or PDF, for audiobook players (Audiobookshelf, Apple Books, VLC, etc.); for other books the chapters are found from the headings
 
 </details>
 
@@ -358,7 +358,7 @@ Configure your LLM connection and TTS engine. At minimum you need:
 - Click **Save Configuration** when done
 
 **Step 2 — Script**
-- Select your book file (.txt, .md, or .epub) using the file picker — it uploads automatically
+- Select your book file (.txt, .md, .epub, or .pdf) using the file picker — it uploads automatically
 - Click **Generate Annotated Script** — this sends the book to your LLM to split it into annotated chunks with speaker labels and voice directions
 - *(Optional)* Click **Review Script** if the generated script has issues — this runs a second LLM pass to fix speaker misattributions or formatting problems
 - You can save the script for later use with the Save feature below
@@ -424,9 +424,11 @@ Configure connections to your LLM and TTS engine.
 - **Prompt Customization** - System and user prompts used for script generation. Defaults are loaded from `prompts/<language>/default_prompts.txt` for the book language selected above, and can be customized in the UI. Prompts you have not edited switch automatically when you change the book language. Click "Reset to Defaults" to reload the file-based defaults (picks up edits without restarting the app)
 
 ### Script Tab
-Upload a text file (.txt, .md, or .epub) and generate the annotated script. EPUB files are automatically converted to plain text on upload.
+Upload a text file (.txt, .md, .epub, or .pdf) and generate the annotated script. EPUB and PDF files are automatically converted to plain text on upload.
 
-**EPUB chapters** - When the book is an EPUB, a chapter list appears under the file picker: each chapter's title (from the EPUB 3 navigation document, the EPUB 2 NCX, the first heading or the document title, in that order), its length in characters and the estimated narration time (about 900 characters per minute). Tick the chapters you want, with **Select all** / **Select none**; the summary shows how many are selected, their length and the total time. Only the selected chapters are put together as the input of script generation, so the script, the Editor chunks and the final audio contain nothing else. Plain-text files work as before.
+**Chapters of the book** - When the book is an EPUB or a PDF with recognisable chapters, a chapter list appears under the file picker: each chapter's title (from the EPUB 3 navigation document, the EPUB 2 NCX, the first heading or the document title, in that order; for a PDF see below), its length in characters and the estimated narration time (about 900 characters per minute). Tick the chapters you want, with **Select all** / **Select none**; the summary shows how many are selected, their length and the total time. Only the selected chapters are put together as the input of script generation, so the script, the Editor chunks and the final audio contain nothing else. Plain-text files work as before.
+
+**PDF files** - A PDF only stores lines placed on pages, so paragraphs are rebuilt from their position, words divided at the end of a line are joined, and page numbers and running heads are left out. Chapters come from the bookmarks of the PDF; without them, from headings such as "Chapter 2" or "Epilogue" and from short lines in larger type. Check the chapter list after the upload: when no chapter is recognised the book is loaded as a single text. Scanned PDFs (images without text) need an OCR program first, and password-protected ones are refused. If you have the EPUB of the same book, prefer it.
 
 The LLM converts your book into a structured JSON format with:
 - Speaker identification (NARRATOR vs character names)
@@ -559,7 +561,7 @@ Fine-tune your audiobook before export:
 - **Play sequence** - Preview audio playback in order
 - **Merge all** - Combine chunks into final audiobook
 
-**Chapters** - When the book is an EPUB, a chapter menu appears above the lines. Choose a chapter to see only its lines: *Play in sequence*, *Generate* and *Regenerate* then work on that chapter only. *Titles and progress* lists every chapter with the state of its audio and lets you change the titles used in the M4B. The chapters are stored in `script_chapters.json` and saved together with a script in the library (`scripts/<name>.chapters.json`).
+**Chapters** - When the book is an EPUB or a PDF with chapters, each chapter title appears between the lines, and a bar that stays at the top has a chapter menu with *Previous chapter* and *Next chapter*. Choose a chapter to see only its lines: *Play in sequence*, *Generate* and *Regenerate* then work on that chapter only. *Titles and progress* lists every chapter with the state of its audio and lets you change the titles used in the audiobook. The chapters are stored in `script_chapters.json` and saved together with a script in the library (`scripts/<name>.chapters.json`).
 
 ### Render Modes
 
@@ -584,7 +586,7 @@ High-speed rendering that sends multiple lines to the TTS engine in a single bat
 Download your completed audiobook as MP3, export as **M4B** with chapter markers for audiobook players, or click **Export to Audacity** for per-speaker WAV tracks.
 
 - **Download MP3** - Standard merged audiobook
-- **Export M4B** - AAC audiobook with chapter markers. For an EPUB they are the chapters of the book, with the titles shown in the Editor tab (chapters the table of contents only numbers get the title below the number: "1. Home"). For plain text the chapters are detected from headings in the script (e.g. "Chapter 1", "Prologue"). Toggle **One chapter per chunk** for fine-grained navigation where every line becomes its own chapter
+- **Export M4B** - AAC audiobook with chapter markers. For an EPUB or a PDF they are the chapters of the book, with the titles shown in the Editor tab (chapters the table of contents only numbers get the title below the number: "1. Home"). For plain text the chapters are detected from headings in the script (e.g. "Chapter 1", "Prologue"). Toggle **One chapter per chunk** for fine-grained navigation where every line becomes its own chapter
 - **Export to Audacity** - Zip with per-speaker WAV tracks. Unzip and open `project.lof` in Audacity to load all tracks, then import `labels.txt` via File > Import > Labels for chunk annotations. Every track is as long as the whole book: once unzipped, each speaker takes about 170 MB per hour of audiobook.
 
 > **Note:** Some Linux audiobook players (e.g. Cozy) have limited M4B support and may not detect the file. The M4B output has been tested with VLC, Haruna, and Audiobookshelf.
@@ -705,7 +707,7 @@ Each WAV track is padded to the same total duration with silence where other spe
 
 **M4B Audiobook (chaptered):**
 - `audiobook.m4b` - AAC audiobook with embedded chapter markers
-- Chapters of the EPUB, or detected from the script headings for other books; per-chunk when toggled
+- Chapters of the EPUB or PDF, or detected from the script headings for other books; per-chunk when toggled
 - Compatible with Audiobookshelf, Apple Books, VLC, Haruna, and most audiobook players
 
 </details>
@@ -747,11 +749,11 @@ curl -X POST http://127.0.0.1:4200/api/config \
 
 ### Script Generation
 ```bash
-# Upload text file (supports .txt, .md, .epub)
+# Upload text file (supports .txt, .md, .epub, .pdf)
 curl -X POST http://127.0.0.1:4200/api/upload \
   -F "file=@mybook.epub"
 
-# Chapters of the uploaded EPUB (empty list for plain text) and the last selection
+# Chapters of the uploaded EPUB or PDF (empty list for plain text) and the last selection
 curl http://127.0.0.1:4200/api/chapters
 
 # Chapters of the working script with the progress of their audio
@@ -1225,6 +1227,7 @@ alexandria-audiobook/
 │   ├── languages.py           # Book languages: names, prompt labels, word lists
 │   ├── prompt_library.py      # Default prompts per book language (reads prompts/)
 │   ├── epub_book.py           # EPUB text and chapters (nav, NCX, headings)
+│   ├── pdf_book.py            # PDF text and chapters (bookmarks, headings)
 │   ├── audio_chapters.py      # Chapter of every script line, M4B markers
 │   ├── request_origin.py      # Refuses cross-site and DNS-rebinding requests
 │   ├── minimax_api.py         # MiniMax voice clone / voice design client
@@ -1278,7 +1281,9 @@ alexandria-audiobook/
 
 - [Finrandojin](https://github.com/Finrandojin) — author of [Alexandria](https://github.com/Finrandojin/alexandria-audiobook), the project this fork is built on
 - [Ayush Naphade](https://github.com/aayushnaphade) — Persona generation, speaker alias resolution, and contextual script review ([PR #42](https://github.com/Finrandojin/alexandria-audiobook/pull/42)). Check out his project [Lily](https://lily.rayoneai.in/) — looking forward to seeing where it goes!
-- [Michii](https://github.com/on22s) — System Health Dashboard with real-time GPU/disk monitoring ([PR #45](https://github.com/Finrandojin/alexandria-audiobook/pull/45)), cross-platform subprocess runner ([PR #46](https://github.com/Finrandojin/alexandria-audiobook/pull/46)), Voice Training Dataset Preparer tab ([PR #47](https://github.com/Finrandojin/alexandria-audiobook/pull/47))
+- [on22s](https://github.com/on22s) (Michii)
+  - In Scriptorium: protection of the local API from cross-site and DNS-rebinding requests ([PR #1](https://github.com/Ris8TR/Scriptorium/pull/1)), and suggestions in the discussions, among them the move away from Python 3.10 and the update that builds the new environment beside the old one
+  - In Alexandria: HTML escaping of the page content against XSS ([PR #39](https://github.com/Finrandojin/alexandria-audiobook/pull/39)), System Health Dashboard with real-time GPU/disk monitoring ([PR #45](https://github.com/Finrandojin/alexandria-audiobook/pull/45)), cross-platform subprocess runner ([PR #46](https://github.com/Finrandojin/alexandria-audiobook/pull/46)), Voice Training Dataset Preparer tab ([PR #47](https://github.com/Finrandojin/alexandria-audiobook/pull/47))
 
 ## ⚖️ License
 

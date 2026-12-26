@@ -5,17 +5,21 @@ import json
 from typing import List, Optional
 from math import ceil
 from fastapi import UploadFile, File, HTTPException, APIRouter
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 import aiofiles
 from utils import atomic_json_write
 import script_progress
 from epub_book import extract_epub_chapters, chapter_index, select_text
+from pdf_book import extract_pdf_chapters
 from core import (
     CHUNKS_PATH, CONFIG_PATH, ROOT_DIR, SCRIPT_PATH, SCRIPT_PROGRESS_PATH, UPLOADS_DIR, _child,
     _refuse_while_series_open, _start_job, logger, process_state, run_process,
 )
 
 router = APIRouter()
+
+_BOOK_READERS = {".epub": extract_epub_chapters, ".pdf": extract_pdf_chapters}
 
 class ContextualReviewRequest(BaseModel):
     window_size: int = 4
@@ -45,7 +49,7 @@ def _selection_path_for(txt_path: str) -> str:
 
 
 def _current_chapters():
-    """(chapter index, input text path) of the uploaded EPUB, or (None, path)."""
+    """(chapter index, input text path) of the uploaded EPUB or PDF, or (None, path)."""
     state = _load_state()
     input_file = state.get("input_file_path") or ""
     path = state.get("chapters_path")
@@ -69,27 +73,30 @@ async def upload_file(file: UploadFile = File(...)):
         content = await file.read()
         await out_file.write(content)
 
-    # Convert EPUB to plain text (chapters joined by a blank line) and keep
-    # the chapter list next to it, so the Script tab can pick chapters.
+    # Convert EPUB and PDF to plain text (chapters joined by a blank line) and
+    # keep the chapter list next to it, so the Script tab can pick chapters.
     chapters = None
     chapters_path = None
-    if file.filename.lower().endswith('.epub'):
-        try:
-            epub_chapters = extract_epub_chapters(file_path)
+    kind = os.path.splitext(file.filename)[1].lower()
+    if kind in _BOOK_READERS:
+        name = kind[1:].upper()
+        try:  # in a thread: a long PDF takes some seconds and the page must keep answering
+            found = await run_in_threadpool(_BOOK_READERS[kind], file_path)
         except Exception as e:
             os.remove(file_path)
-            raise HTTPException(status_code=400, detail=f"Failed to process EPUB: {e}")
-        text = '\n\n'.join(ch["text"] for ch in epub_chapters)
+            raise HTTPException(status_code=400, detail=f"Failed to process {name}: {e}")
+        text = '\n\n'.join(ch["text"] for ch in found)
         if not text.strip():
             os.remove(file_path)
-            raise HTTPException(status_code=400, detail="No readable text content found in EPUB.")
+            raise HTTPException(status_code=400, detail=f"No readable text content found in {name}.")
         txt_path = file_path.rsplit('.', 1)[0] + '.txt'
         with open(txt_path, 'w', encoding='utf-8') as f:
             f.write(text)
         file_path = txt_path
-        chapters = chapter_index(epub_chapters)
-        chapters_path = _chapters_path_for(txt_path)
-        atomic_json_write({"text_file": os.path.basename(txt_path), "chapters": chapters}, chapters_path)
+        if kind == '.epub' or len(found) > 1:  # one "chapter" in a PDF: none was recognised
+            chapters = chapter_index(found)
+            chapters_path = _chapters_path_for(txt_path)
+            atomic_json_write({"text_file": os.path.basename(txt_path), "chapters": chapters}, chapters_path)
 
     # Save input path to state.json to be compatible with original scripts if needed
     state = _load_state()
@@ -106,7 +113,7 @@ async def upload_file(file: UploadFile = File(...)):
 
 @router.get("/api/chapters")
 async def get_chapters():
-    """Chapters of the uploaded EPUB (empty for plain text) and the last selection."""
+    """Chapters of the uploaded EPUB or PDF (empty for plain text) and the last selection."""
     chapters, input_file = _current_chapters()
     selection = _load_state().get("chapter_selection")
     return {
@@ -124,7 +131,7 @@ class GenerateScriptRequest(BaseModel):
     resume: bool = False
     # With resume: (re)generate only these chunks (1-based). Empty = pending + failed.
     chunks: List[int] = []
-    # EPUB only: indices (0-based) of the chapters to put in the script.
+    # EPUB and PDF only: indices (0-based) of the chapters to put in the script.
     # None = the whole book.
     chapters: Optional[List[int]] = None
 

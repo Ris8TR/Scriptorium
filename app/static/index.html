@@ -417,12 +417,12 @@
                 </div>
                 <div class="card-body">
                     <div class="mb-4">
-                        <label class="form-label">Select book/novel (text, Markdown or EPUB)</label>
-                        <input type="file" class="form-control" id="file-upload" accept=".txt,.md,.epub">
+                        <label class="form-label">Select book/novel (text, Markdown, EPUB or PDF)</label>
+                        <input type="file" class="form-control" id="file-upload" accept=".txt,.md,.epub,.pdf">
                         <div id="upload-status" class="mt-2"></div>
                     </div>
 
-                    <!-- EPUB chapters: choose which ones go into the script -->
+                    <!-- EPUB and PDF chapters: choose which ones go into the script -->
                     <div id="chapters-panel" class="border rounded p-2 mb-4" style="display:none;">
                         <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
                             <span class="fw-semibold"><i class="fas fa-list-ol me-1"></i>Chapters</span>
@@ -1076,8 +1076,7 @@
                      <!-- Chapters of the book: titles for the M4B, audio progress, one chapter at a time -->
                      <div id="editor-chapters" class="border rounded p-2 mb-3" style="display:none;">
                          <div class="d-flex align-items-center flex-wrap gap-2">
-                             <label class="fw-semibold mb-0" for="editor-chapter-filter"><i class="fas fa-bookmark me-1"></i>Chapter</label>
-                             <select id="editor-chapter-filter" class="form-select form-select-sm" style="width:auto; max-width:420px;" onchange="showChapter(this.value === '' ? null : parseInt(this.value, 10))"></select>
+                             <span class="fw-semibold"><i class="fas fa-bookmark me-1"></i>Chapters</span>
                              <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#editor-chapters-body" aria-expanded="false"><i class="fas fa-list me-1"></i>Titles and progress</button>
                              <span id="editor-chapters-summary" class="small text-muted ms-auto"></span>
                          </div>
@@ -1087,6 +1086,16 @@
                          </div>
                      </div>
 
+                     <!-- Stays at the top while the lines scroll -->
+                     <div id="editor-nav" class="editor-nav d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+                         <div id="chapter-nav" class="d-none align-items-center gap-2">
+                             <label class="fw-semibold mb-0" for="editor-chapter-filter"><i class="fas fa-bookmark me-1"></i>Chapter</label>
+                             <button type="button" class="btn btn-sm btn-outline-primary" onclick="goToChapter(-1)" title="Previous chapter"><i class="fas fa-step-backward"></i></button>
+                             <select id="editor-chapter-filter" class="form-select form-select-sm" style="width:auto; max-width:340px;" onchange="showChapter(this.value === '' ? null : parseInt(this.value, 10))"></select>
+                             <button type="button" class="btn btn-sm btn-outline-primary" onclick="goToChapter(1)" title="Next chapter"><i class="fas fa-step-forward"></i></button>
+                         </div>
+                         <div class="chunk-pager d-none align-items-center gap-2 ms-auto"></div>
+                     </div>
                      <div class="table-responsive">
                          <table class="table table-bordered table-hover">
                              <thead>
@@ -1104,6 +1113,7 @@
                              </tbody>
                          </table>
                      </div>
+                     <div class="chunk-pager d-none justify-content-center align-items-center gap-2 mt-2"></div>
                 </div>
             </div>
         </div>

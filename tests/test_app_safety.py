@@ -6,11 +6,13 @@ Skipped when the web libraries are not installed. No GPU, model or LLM needed.
 """
 import contextlib
 import importlib
+import importlib.util
 import io
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -112,6 +114,13 @@ class PageFilesTest(unittest.TestCase):
         for folder in ("js", "css", "locales"):
             there |= {f"{folder}/{n}" for n in os.listdir(os.path.join(APP, "static", folder))}
         self.assertEqual(linked, there | {"i18n.js"})
+
+    def test_editor_draws_one_page_and_loads_no_audio(self):
+        """Thousands of rows, each asking for its audio, froze the Editor for tens of seconds."""
+        page = page_sources()
+        self.assertEqual(page.count("+ chunkRowHtml(chunk)"), 1)
+        self.assertIn("chunksOnPage(visible).map(chunk =>", page)
+        self.assertNotRegex(page, r'<audio class="chunk-audio"(?![^>`]*preload="none")')
 
     def test_buttons_call_functions_that_exist(self):
         page = page_sources()
@@ -260,6 +269,29 @@ class AppTest(unittest.TestCase):
         write.assert_not_called()
 
     # ── Names in requests ────────────────────────────────────────────────
+
+    @unittest.skipUnless(importlib.util.find_spec("pypdfium2"), "pypdfium2 not installed")
+    def test_upload_of_a_pdf(self):
+        from test_pdf_chapters import make_pdf, prose
+        self.addCleanup(self.http.post, "/api/upload", files={"file": ("Il libro.txt", b"text")})
+        source = self.path("source.pdf")
+        self.addCleanup(os.remove, source)
+
+        def upload(pages):
+            make_pdf(source, pages)
+            with open(source, "rb") as f:
+                return self.http.post("/api/upload", files={"file": ("Libro.pdf", f.read())})
+
+        self.assertEqual(upload([[(70, 760, 11, f"Capitolo {i}")] + prose(720, 12, i) for i in (1, 2)]).status_code, 200)
+        self.assertEqual([c["title"] for c in self.http.get("/api/chapters").json()["chapters"]],
+                         ["Capitolo 1", "Capitolo 2"])
+        with open(self.path("app", "uploads", "Libro.txt"), encoding="utf-8") as f:
+            self.assertTrue(f.read().startswith("Capitolo 1\n\n"))
+        self.assertEqual(upload([prose(760, 12, 1)]).status_code, 200)
+        self.assertEqual(self.http.get("/api/chapters").json()["chapters"], [])
+        scan = upload([[]])
+        self.assertEqual(scan.status_code, 400)
+        self.assertIn("OCR", scan.json()["detail"])
 
     def test_upload_stays_in_uploads(self):
         r = self.http.post("/api/upload", files={"file": ("../../pwned.py", b"x")})
@@ -459,6 +491,25 @@ class AppTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(merge(), (True, name))
                 self.assertGreater(len(pydub.AudioSegment.from_file(self.path(name))), 3000)
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffmpeg not installed")
+    def test_both_audiobooks_have_the_chapters_of_the_book(self):
+        self.make_lines(["ANNA", "BOB", "ANNA"], 1)
+        chunks = self.pm.load_chunks()
+        for chunk, chapter in zip(chunks, (0, 0, 1)):
+            chunk["chapter"] = chapter
+        self.pm.save_chunks(chunks)
+        titles = [{"index": 0, "title": "Casa; #1 = \u00e8"}, {"index": 1, "title": "Il fiume"}]
+        with mock.patch("audio_chapters.titles", return_value={c["index"]: c["title"] for c in titles}), \
+                mock.patch.object(self.pm, "ensure_chapters"):
+            for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
+                with self.subTest(name=name):
+                    self.assertEqual(merge(), (True, name))
+                    found = json.loads(subprocess.run(
+                        ["ffprobe", "-v", "error", "-show_chapters", "-of", "json", self.path(name)],
+                        capture_output=True, check=True).stdout)["chapters"]
+                    self.assertEqual([c["tags"]["title"] for c in found], [c["title"] for c in titles])
+                    self.assertAlmostEqual(float(found[1]["start_time"]), 3.0, delta=0.1)
 
     # ── Audacity export ──────────────────────────────────────────────────
 

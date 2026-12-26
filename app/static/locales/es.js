@@ -117,7 +117,7 @@
  "Reset to defaults": "Restablecer valores predeterminados",
  "Save configuration": "Guardar configuración",
  "Generate the script": "Generar el guion",
- "Select book/novel (text, Markdown or EPUB)": "Selecciona libro/novela (texto, Markdown o EPUB)",
+ "Select book/novel (text, Markdown, EPUB or PDF)": "Selecciona libro/novela (texto, Markdown, EPUB o PDF)",
  "Single voice": "Voz única",
  "— skips the LLM and reads the whole text with one voice": "— omite el LLM y lee todo el texto con una sola voz",
  "Voice name": "Nombre de la voz",
@@ -755,9 +755,15 @@
  "Regenerate chapter": "Regenerar capítulo",
  "Chapter title saved": "Título del capítulo guardado",
  "Could not save the title:": "No se pudo guardar el título:",
- "The chapters of this book are not known (only EPUB files have them): they are looked for in the text, from headings such as \"Chapter 1\".": "Los capítulos de este libro no se conocen (solo los tienen los archivos EPUB): se buscan en el texto, a partir de títulos como «Capítulo 1».",
+ "The chapters of this book are not known (they come from EPUB and PDF files): they are looked for in the text, from headings such as \"Chapter 1\".": "No se conocen los capítulos de este libro (se obtienen de los archivos EPUB y PDF): se buscan en el texto, a partir de títulos como \"Capítulo 1\".",
  "The M4B will be divided into the {n} chapters of the book. You can change their titles in the Editor tab.": "El M4B se dividirá en los {n} capítulos del libro. Puedes cambiar los títulos en la pestaña Editor.",
  "Chapters with lines still without audio: {n}. Those lines will be missing from the M4B.": "Capítulos con intervenciones aún sin audio: {n}. Esas intervenciones faltarán en el M4B.",
  "Enter a title for the chapter.": "Introduce un título para el capítulo.",
- "Chapter not found": "Capítulo no encontrado"
+ "Chapter not found": "Capítulo no encontrado",
+ "Lines {from}–{to} of {total}": "Líneas {from}–{to} de {total}",
+ "Previous lines": "Líneas anteriores",
+ "Next lines": "Líneas siguientes",
+ "Previous chapter": "Capítulo anterior",
+ "Next chapter": "Capítulo siguiente",
+ "(continued)": "(continuación)"
 };

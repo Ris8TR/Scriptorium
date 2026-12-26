@@ -16,7 +16,7 @@ document.getElementById('file-upload').addEventListener('change', async () => {
     }
 });
 
-// --- EPUB chapters ---
+// --- Chapters of the book (EPUB, PDF) ---
 const chaptersState = { chapters: [] };
 
 function formatNarration(minutes) {
@@ -546,6 +546,7 @@ async function applyPartialScript() {
         const res = await API.post('/api/script_progress/apply', {});
         const tbody = document.getElementById('chunks-table-body');
         if (tbody) tbody.innerHTML = '';
+        chunkPage.current = 0;
         const miss = res.missing_chunks.length ? ' ' + t('Missing chunks: {0}.', [res.missing_chunks.join(', ')]) : '';
         showToast(`Partial script ready: ${res.entries} lines.${miss}`, res.missing_chunks.length ? 'warning' : 'success', 7000);
     } catch (e) {

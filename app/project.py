@@ -722,7 +722,7 @@ class ProjectManager:
         return proc.returncode, tail
 
     def merge_audio(self, progress=None):
-        """Merge every voiceline into cloned_audiobook.mp3.
+        """Merge every voiceline into cloned_audiobook.mp3, with the chapters of the book.
 
         progress: optional callable(phase, done, total) with phase in
         "load" (files), "combine" (chunks), "export" (seconds of audio encoded).
@@ -730,12 +730,15 @@ class ProjectManager:
         def cb(phase):
             return (lambda d, t: progress(phase, d, t)) if progress else None
 
+        self.ensure_chapters()
         chunks_with_audio = self._load_chunks_with_audio(progress=cb("load"))
         if not chunks_with_audio:
             return False, "No audio segments found"
 
         pause_ms, same_speaker_pause_ms = self._load_pause_defaults()
         timeline = compute_timeline(chunks_with_audio, pause_ms, same_speaker_pause_ms)
+        chapters = self._book_chapters(timeline)
+        print(f"  MP3: {len(chapters)} chapters")
 
         # Build final audio from timeline
         audio_segments = [seg for _, seg, _ in timeline]
@@ -752,12 +755,16 @@ class ProjectManager:
         output_path = os.path.join(self.root_dir, output_filename)
         temp_wav = os.path.join(self.root_dir, "temp_merge_combined.wav")
         temp_output = os.path.join(self.root_dir, "cloned_audiobook.tmp.mp3")
+        meta_path = os.path.join(self.root_dir, "temp_merge_meta.txt")
         total_s = len(final_audio) / 1000.0
         try:
             final_audio.export(temp_wav, format="wav")
             del final_audio
+            with open(meta_path, "w", encoding="utf-8") as f:
+                f.write("\n".join([";FFMETADATA1", ""] + self._ffmeta_chapters(chapters)))
             code, err = self._run_ffmpeg_with_progress(
                 [AudioSegment.converter or "ffmpeg", "-y", "-i", temp_wav,
+                 "-i", meta_path, "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1",
                  "-f", "mp3", "-b:a", AUDIOBOOK_MP3_BITRATE, temp_output],
                 total_s, progress=cb("export"))
             if code != 0:
@@ -765,8 +772,8 @@ class ProjectManager:
                 return False, f"FFmpeg failed (exit {code})"
             publish_file(temp_output, output_path)
         finally:
-            remove_quietly(temp_wav)
-            remove_quietly(temp_output)
+            for tmp in (temp_wav, meta_path, temp_output):
+                remove_quietly(tmp)
 
         return True, output_filename
 
@@ -863,7 +870,7 @@ class ProjectManager:
 
         Args:
             per_chunk_chapters: If True, each chunk is a chapter. If False, use
-                the chapters of the book (EPUB), or the headings found in the
+                the chapters of the book (EPUB, PDF), or the headings found in the
                 text when the book has no known chapters.
             metadata: Optional dict with keys: title, author, narrator, year,
                 description, cover_path (absolute path to cover image).
@@ -921,14 +928,7 @@ class ProjectManager:
             meta_lines.append(f"comment={self._escape_ffmeta(metadata.get('description') or '')}")
             meta_lines.append("genre=Audiobook")
             meta_lines.append("")
-            for title, start_ms, end_ms in chapters:
-                safe_title = self._escape_ffmeta(title)
-                meta_lines.append("[CHAPTER]")
-                meta_lines.append("TIMEBASE=1/1000")
-                meta_lines.append(f"START={start_ms}")
-                meta_lines.append(f"END={end_ms}")
-                meta_lines.append(f"title={safe_title}")
-                meta_lines.append("")
+            meta_lines += self._ffmeta_chapters(chapters)
 
             with open(meta_path, "w", encoding="utf-8") as f:
                 f.write("\n".join(meta_lines))
@@ -966,6 +966,15 @@ class ProjectManager:
 
         return True, "audiobook.m4b"
 
+    @classmethod
+    def _ffmeta_chapters(cls, chapters):
+        """Lines of an FFmpeg metadata file for [(title, start_ms, end_ms)]."""
+        lines = []
+        for title, start_ms, end_ms in chapters:
+            lines += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={start_ms}", f"END={end_ms}",
+                      f"title={cls._escape_ffmeta(title)}", ""]
+        return lines
+
     @staticmethod
     def _escape_ffmeta(text):
         """Escape special characters for FFmpeg metadata format."""
@@ -995,7 +1004,15 @@ class ProjectManager:
                 chapters.append((title, start_ms, end_ms))
             return chapters
 
-        # Chapters of the book (EPUB)
+        chapters = self._book_chapters(timeline)
+        if not chapters:
+            print("  M4B: No chapter headings detected, falling back to per-chunk chapters")
+            return self._build_m4b_chapters(timeline, per_chunk_chapters=True)
+        return chapters
+
+    def _book_chapters(self, timeline):
+        """[(title, start_ms, end_ms)] of the book, else of the headings in the text, else []."""
+        # Chapters of the book (EPUB, PDF)
         if any(chunk.get("chapter") is not None for chunk, _, _ in timeline):
             return audio_chapters.markers(
                 [(chunk.get("chapter"), start_ms, start_ms + len(segment)) for chunk, segment, start_ms in timeline],
@@ -1011,10 +1028,8 @@ class ProjectManager:
             elif len(text) < 80 and '"' not in text and text and self._HEADING_RE.search(text):
                 heading_indices.append(i)
 
-        # If no headings detected, fall back to per-chunk
         if not heading_indices:
-            print("  M4B: No chapter headings detected, falling back to per-chunk chapters")
-            return self._build_m4b_chapters(timeline, per_chunk_chapters=True)
+            return []
 
         chapters = []
 

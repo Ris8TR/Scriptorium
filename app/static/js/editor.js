@@ -33,8 +33,8 @@ function buildSpeakerSelect(chunk) {
 
 // --- Chapters of the audio (Editor tab and M4B) ---
 // list: chapters of the book from the server; current: the one shown in
-// the table (null = all); rendered: the one the table was last drawn for.
-const audioChapters = { list: [], current: null, rendered: null };
+// the table (null = all).
+const audioChapters = { list: [], current: null };
 
 async function loadAudioChapters() {
     try {
@@ -51,6 +51,9 @@ async function loadAudioChapters() {
 function renderAudioChapters() {
     const list = audioChapters.list;
     document.getElementById('editor-chapters').style.display = list.length ? '' : 'none';
+    const nav = document.getElementById('chapter-nav');
+    nav.classList.toggle('d-none', !list.length);
+    nav.classList.toggle('d-flex', list.length > 0);
     document.getElementById('editor-chapter-filter').innerHTML =
         `<option value="">${escapeHtml(t('All chapters'))}</option>` + list.map(c =>
             `<option value="${c.index}" data-no-i18n ${c.index === audioChapters.current ? 'selected' : ''}>${escapeHtml(c.title)}</option>`).join('');
@@ -101,6 +104,7 @@ function updateRenderButtons() {
 
 window.showChapter = (index) => {
     audioChapters.current = index;
+    chunkPage.current = 0;
     document.getElementById('editor-chapter-filter').value = index === null ? '' : String(index);
     updateRenderButtons();
     if (isPlayingSequence) stopSequence();
@@ -116,11 +120,46 @@ window.renameChapter = async (index, input) => {
         chapter.title = title;
         const option = document.querySelector(`#editor-chapter-filter option[value="${index}"]`);
         if (option) option.textContent = title;
+        const heading = document.querySelector(`#chunks-table-body .chunk-chapter-row[data-chapter="${index}"] strong`);
+        if (heading) heading.textContent = title;
         showToast('Chapter title saved', 'success');
     } catch (e) {
         input.value = chapter.title;
         showToast('Could not save the title: ' + e.message, 'error');
     }
+};
+
+// Chapter being read in the table: the one of the first line below the bar.
+// After a jump it is the chapter jumped to, even when the page is too short to
+// bring it to the top.
+let chapterJump = null;
+function chapterInView() {
+    if (chapterJump && Math.abs(window.scrollY - chapterJump.scrollY) < 3) return chapterJump.chapter;
+    const top = document.getElementById('editor-nav').getBoundingClientRect().bottom;
+    const row = [...document.querySelectorAll('#chunks-table-body tr[data-id]')]
+        .find(r => r.getBoundingClientRect().bottom > top + 1);
+    return row ? cachedChunks[row.dataset.id].chapter : null;
+}
+
+// Previous / next chapter: the next one shown when the table shows one chapter,
+// a jump to its first line when it shows the whole book
+window.goToChapter = (step) => {
+    const list = audioChapters.list;
+    const here = audioChapters.current !== null ? audioChapters.current : chapterInView();
+    const position = list.findIndex(c => c.index === here);
+    const chapter = list[position < 0 ? 0 : position + step];
+    if (!chapter) return;
+    if (audioChapters.current !== null) {
+        showChapter(chapter.index);
+        return;
+    }
+    const first = cachedChunks.find(c => c.chapter === chapter.index);
+    if (!first) return;
+    if (isPlayingSequence) stopSequence();
+    showChunk(first.id);
+    const heading = document.querySelector(`#chunks-table-body .chunk-chapter-row[data-chapter="${chapter.index}"]`);
+    (heading || chunkRow(first.id)).scrollIntoView({ block: 'start', behavior: 'instant' });
+    chapterJump = { chapter: chapter.index, scrollY: window.scrollY };
 };
 
 // The lines shown in the table: the whole book or the chosen chapter
@@ -132,12 +171,118 @@ function renderM4bChaptersInfo() {
     const list = audioChapters.list;
     const el = document.getElementById('m4b-chapters-info');
     if (!list.length) {
-        el.textContent = t('The chapters of this book are not known (only EPUB files have them): they are looked for in the text, from headings such as "Chapter 1".');
+        el.textContent = t('The chapters of this book are not known (they come from EPUB and PDF files): they are looked for in the text, from headings such as "Chapter 1".');
         return;
     }
     const missing = list.filter(c => c.done < c.total).length;
     el.innerHTML = '<i class="fas fa-bookmark me-1"></i>' + escapeHtml(t('The M4B will be divided into the {n} chapters of the book. You can change their titles in the Editor tab.', { n: list.length }))
         + (missing ? `<div class="text-warning-emphasis"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(t('Chapters with lines still without audio: {n}. Those lines will be missing from the M4B.', { n: missing }))}</div>` : '');
+}
+
+// --- Pages of the table ---
+// A book has thousands of lines: drawing them all took many seconds after every
+// insert or delete. The table shows one page; everything else (generation,
+// progress, playing in sequence) works on cachedChunks, the whole book.
+// drawn: chapter, page and lines the table was last drawn for.
+const CHUNKS_PER_PAGE = 100;
+const chunkPage = { current: 0, drawn: null };
+
+function chunksOnPage(visible) {
+    const from = chunkPage.current * CHUNKS_PER_PAGE;
+    return visible.slice(from, from + CHUNKS_PER_PAGE);
+}
+
+function chunkViewKey(chunks) {
+    return `${audioChapters.current}|${chunkPage.current}|${chunks.length}`;
+}
+
+function renderChunkPagers(total) {
+    const pages = Math.ceil(total / CHUNKS_PER_PAGE);
+    const page = chunkPage.current;
+    const label = (i) => t('Lines {from}–{to} of {total}', {
+        from: i * CHUNKS_PER_PAGE + 1, to: Math.min((i + 1) * CHUNKS_PER_PAGE, total), total });
+    const options = Array.from({ length: pages }, (_, i) =>
+        `<option value="${i}" ${i === page ? 'selected' : ''}>${escapeHtml(label(i))}</option>`).join('');
+    document.querySelectorAll('.chunk-pager').forEach(el => {
+        el.classList.toggle('d-none', pages < 2);
+        el.classList.toggle('d-flex', pages >= 2);
+        el.innerHTML = `
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="turnChunkPage(${page - 1})" ${page === 0 ? 'disabled' : ''} title="Previous lines"><i class="fas fa-chevron-left"></i></button>
+            <select class="form-select form-select-sm" style="width:auto;" data-no-i18n onchange="turnChunkPage(parseInt(this.value, 10))">${options}</select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="turnChunkPage(${page + 1})" ${page >= pages - 1 ? 'disabled' : ''} title="Next lines"><i class="fas fa-chevron-right"></i></button>`;
+    });
+}
+
+// Row with the title of a chapter, above its first line and at the top of the page
+function chapterRowHtml(chapter, continued) {
+    const only = audioChapters.current === null
+        ? `<button type="button" class="btn btn-sm btn-outline-secondary ms-auto" onclick="showChapter(${chapter.index})" title="Show only this chapter"><i class="fas fa-eye"></i></button>`
+        : '';
+    return `
+        <tr class="chunk-chapter-row" data-chapter="${chapter.index}"><td colspan="6">
+            <div class="d-flex align-items-center gap-2"><i class="fas fa-bookmark"></i><strong data-no-i18n>${escapeHtml(chapter.title)}</strong>
+                ${continued ? `<small class="text-muted">${escapeHtml(t('(continued)'))}</small>` : ''}${only}</div>
+        </td></tr>`;
+}
+
+function chunkPageHtml(visible) {
+    const chapters = new Map(audioChapters.list.map(c => [c.index, c]));
+    const before = visible[chunkPage.current * CHUNKS_PER_PAGE - 1];
+    let current = null;
+    return chunksOnPage(visible).map(chunk => {
+        const chapter = chapters.get(chunk.chapter);
+        let heading = '';
+        if (chapter && chapter !== current) {
+            heading = chapterRowHtml(chapter, current === null && !!before && before.chapter === chunk.chapter);
+            current = chapter;
+        }
+        return heading + chunkRowHtml(chunk);
+    }).join('');
+}
+
+// Draw the current page from cachedChunks, without asking the server
+function drawChunkPage() {
+    const tbody = document.getElementById('chunks-table-body');
+    const visible = chunksInView(cachedChunks);
+    const last = Math.max(0, Math.ceil(visible.length / CHUNKS_PER_PAGE) - 1);
+    chunkPage.current = Math.min(Math.max(chunkPage.current, 0), last);
+    tbody.querySelectorAll('audio').forEach(a => a.pause()); // a removed player would go on playing
+    tbody.innerHTML = chunkPageHtml(visible);
+    chapterJump = null;
+    chunkPage.drawn = chunkViewKey(cachedChunks);
+    renderChunkPagers(visible.length);
+}
+
+window.turnChunkPage = (page) => {
+    if (isPlayingSequence) stopSequence();
+    chunkPage.current = page;
+    drawChunkPage();
+    document.querySelector('#chunks-table-body tr').scrollIntoView({ block: 'start', behavior: 'instant' });
+};
+
+// Turn to the page of a line, if it is not the one shown
+function showChunk(id) {
+    const position = chunksInView(cachedChunks).findIndex(c => c.id === id);
+    if (position < 0) return;
+    const page = Math.floor(position / CHUNKS_PER_PAGE);
+    if (page === chunkPage.current) return;
+    chunkPage.current = page;
+    drawChunkPage();
+}
+
+function chunkRow(id) {
+    return document.querySelector(`#chunks-table-body tr[data-id="${id}"]`);
+}
+
+// Show the lines as being generated, before the server says so
+function markGenerating(ids, highlight) {
+    const wanted = new Set(ids);
+    cachedChunks.forEach(c => { if (wanted.has(c.id)) c.status = 'generating'; });
+    chunksOnPage(chunksInView(cachedChunks)).forEach(c => {
+        if (!wanted.has(c.id)) return;
+        updateChunkRow(c);
+        if (highlight) chunkRow(c.id)?.classList.add('table-info');
+    });
 }
 
 // Check if any audio is currently playing
@@ -151,7 +296,7 @@ function isAudioPlaying() {
 
 // Update only changed rows instead of full redraw
 function updateChunkRow(chunk) {
-    const tr = document.querySelector(`tr[data-id="${chunk.id}"]`);
+    const tr = chunkRow(chunk.id);
     if (!tr) return false;
 
     const statusColor = chunk.status === 'done' ? 'success' :
@@ -190,25 +335,63 @@ function updateChunkRow(chunk) {
             }
         }
 
-        // Update audio player when status is done - always refresh src to bust cache
+        // Every generation makes a file with a new name: a player already on
+        // the right file is left alone, it may be playing
         if (chunk.status === 'done' && chunk.audio_path) {
             const existingAudio = actionContainer.querySelector('audio');
             const existingNoAudio = actionContainer.querySelector('.text-muted');
-            const newSrc = `/${chunk.audio_path}?t=${Date.now()}`;
-
             if (existingNoAudio) {
-                // No audio element yet, create one
-                const audioHtml = `<audio class="chunk-audio" data-id="${chunk.id}" controls src="${newSrc}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>`;
-                existingNoAudio.outerHTML = audioHtml;
-            } else if (existingAudio) {
-                // Audio exists - just update the src with new cache-busting timestamp
-                // This forces browser to fetch the regenerated file
-                existingAudio.src = newSrc;
-                existingAudio.load(); // Force reload
+                existingNoAudio.outerHTML = chunkAudioHtml(chunk);
+            } else if (existingAudio && existingAudio.dataset.path !== chunk.audio_path) {
+                existingAudio.outerHTML = chunkAudioHtml(chunk);
             }
         }
     }
     return true;
+}
+
+// preload="none": otherwise every player on the page asks for its file at once,
+// and the browser keeps the other requests (save, insert, generate) waiting
+function chunkAudioHtml(chunk) {
+    return `<audio class="chunk-audio" data-id="${chunk.id}" data-path="${escapeHtml(chunk.audio_path)}" controls preload="none" src="/${escapeHtml(chunk.audio_path)}?t=${Date.now()}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>`;
+}
+
+function chunkRowHtml(chunk) {
+    const statusColor = chunk.status === 'done' ? 'success' :
+                      chunk.status === 'generating' ? 'warning' :
+                      chunk.status === 'error' ? 'danger' : 'secondary';
+
+    const audioPlayer = chunk.audio_path ? chunkAudioHtml(chunk) : '<span class="text-muted small">No audio</span>';
+
+    const actionArea = chunk.status === 'generating' ?
+        `<div class="progress" style="width: 100px; height: 20px;">
+            <div class="progress-bar progress-bar-striped progress-bar-animated bg-warning" role="progressbar" style="width: 100%"></div>
+         </div>` :
+        `<button class="btn btn-sm btn-primary" onclick="generateChunk(${chunk.id})"><i class="fas fa-play"></i> Generate</button>`;
+
+    return `
+        <tr data-id="${chunk.id}" class="chunk-row">
+            <td class="text-center align-middle" style="white-space:nowrap;">
+                <button class="chunk-action-btn chunk-toggle-btn" onclick="toggleChunkExpand(this)" title="Expand/collapse"><i class="fas fa-chevron-down"></i></button><button class="chunk-action-btn" onclick="insertChunkAfter(${chunk.id})" title="Insert a line below"><i class="fas fa-plus"></i></button><button class="chunk-action-btn" onclick="deleteChunk(${chunk.id})" title="Delete line"><i class="fas fa-trash" style="color:#dc3545;"></i></button>
+            </td>
+            <td>${buildSpeakerSelect(chunk)}</td>
+            <td><textarea class="form-control form-control-sm chunk-text" rows="2" onchange="updateChunk(${chunk.id}, 'text', this.value)">${escapeHtml(chunk.text)}</textarea></td>
+            <td>
+                <textarea class="form-control form-control-sm chunk-instruct" rows="2" onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="Short voice direction for the TTS, in English (3-8 words)">${escapeHtml(chunk.instruct || '')}</textarea>
+                <div class="chunk-pause-row d-none mt-1 align-items-center gap-1">
+                    <small class="text-muted text-nowrap">Pause after (ms):</small>
+                    <input type="number" class="form-control form-control-sm chunk-pause-after" style="width:80px;" value="${chunk.pause_after ?? ''}" placeholder="default" min="0" step="50" onchange="updateChunk(${chunk.id}, 'pause_after', this.value === '' ? null : parseInt(this.value))">
+                </div>
+            </td>
+            <td><span class="badge bg-${statusColor}">${escapeHtml(statusText(chunk.status))}</span></td>
+            <td>
+                <div class="d-flex align-items-center gap-2">
+                    ${actionArea}
+                    ${audioPlayer}
+                </div>
+            </td>
+        </tr>
+    `;
 }
 
 async function loadChunks(forceFullRedraw = false) {
@@ -232,10 +415,17 @@ async function _loadChunksImpl(forceFullRedraw = false) {
     try {
         // First the chapters: the server may have to add them to the chunks
         if (forceFullRedraw) await loadAudioChapters();
-        const chunks = await API.get('/api/chunks');
+        let chunks, version;
+        do { // a copy read before an edit was saved would bring the old text back
+            await editsSaved;
+            version = editVersion;
+            chunks = await API.get('/api/chunks');
+        } while (version !== editVersion);
         if (chunks.length === 0) {
             tbody.innerHTML = '<tr><td colspan="6" class="text-center">No chunks found. Generate the script first.</td></tr>';
             cachedChunks = [];
+            chunkPage.drawn = null;
+            renderChunkPagers(0);
             return;
         }
 
@@ -250,80 +440,20 @@ async function _loadChunksImpl(forceFullRedraw = false) {
         }
 
         updateChapterProgress(chunks);
-        const visible = chunksInView(chunks);
+        const previous = cachedChunks;
+        cachedChunks = chunks;
 
-        // Skip redraw if playing audio (unless forced)
-        if (!forceFullRedraw && (isPlayingSequence || isAudioPlaying())) {
-            // Only update status badges and progress indicators
-            chunks.forEach(chunk => updateChunkRow(chunk));
-            cachedChunks = chunks;
-
-            // Continue polling if generating
-            if (chunks.some(c => c.status === 'generating')) {
-                scheduleChunkPoll();
-            }
-            return chunks;
-        }
-
-        // Check if we can do incremental update
-        const canIncrement = !forceFullRedraw &&
-                            cachedChunks.length === chunks.length &&
-                            audioChapters.rendered === audioChapters.current &&
-                            tbody.children.length === visible.length;
-
-        if (canIncrement) {
-            // Incremental update - only update changed rows
-            chunks.forEach((chunk, i) => {
-                const cached = cachedChunks[i];
-                if (!cached || cached.status !== chunk.status || cached.audio_path !== chunk.audio_path) {
-                    updateChunkRow(chunk);
-                }
+        // Same lines as in the table: only the changed rows. While something
+        // is playing the table is not drawn again (unless forced).
+        if (!forceFullRedraw && (chunkPage.drawn === chunkViewKey(chunks) || isPlayingSequence || isAudioPlaying())) {
+            chunksOnPage(chunksInView(chunks)).forEach(chunk => {
+                const old = previous[chunk.id];
+                if (!old || old.status !== chunk.status || old.audio_path !== chunk.audio_path) updateChunkRow(chunk);
             });
         } else {
-            // Full redraw needed
-            audioChapters.rendered = audioChapters.current;
-            tbody.innerHTML = visible.map(chunk => {
-                const statusColor = chunk.status === 'done' ? 'success' :
-                                  chunk.status === 'generating' ? 'warning' :
-                                  chunk.status === 'error' ? 'danger' : 'secondary';
-
-                const audioPlayer = chunk.audio_path ?
-                    `<audio class="chunk-audio" data-id="${chunk.id}" controls src="/${escapeHtml(chunk.audio_path)}?t=${Date.now()}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>` :
-                    '<span class="text-muted small">No audio</span>';
-
-                const actionArea = chunk.status === 'generating' ?
-                    `<div class="progress" style="width: 100px; height: 20px;">
-                        <div class="progress-bar progress-bar-striped progress-bar-animated bg-warning" role="progressbar" style="width: 100%"></div>
-                     </div>` :
-                    `<button class="btn btn-sm btn-primary" onclick="generateChunk(${chunk.id})"><i class="fas fa-play"></i> Generate</button>`;
-
-                return `
-                    <tr data-id="${chunk.id}" class="chunk-row">
-                        <td class="text-center align-middle" style="white-space:nowrap;">
-                            <button class="chunk-action-btn chunk-toggle-btn" onclick="toggleChunkExpand(this)" title="Expand/collapse"><i class="fas fa-chevron-down"></i></button><button class="chunk-action-btn" onclick="insertChunkAfter(${chunk.id})" title="Insert a line below"><i class="fas fa-plus"></i></button><button class="chunk-action-btn" onclick="deleteChunk(${chunk.id})" title="Delete line"><i class="fas fa-trash" style="color:#dc3545;"></i></button>
-                        </td>
-                        <td>${buildSpeakerSelect(chunk)}</td>
-                        <td><textarea class="form-control form-control-sm chunk-text" rows="2" onchange="updateChunk(${chunk.id}, 'text', this.value)">${escapeHtml(chunk.text)}</textarea></td>
-                        <td>
-                            <textarea class="form-control form-control-sm chunk-instruct" rows="2" onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="Short voice direction for the TTS, in English (3-8 words)">${escapeHtml(chunk.instruct || '')}</textarea>
-                            <div class="chunk-pause-row d-none mt-1 align-items-center gap-1">
-                                <small class="text-muted text-nowrap">Pause after (ms):</small>
-                                <input type="number" class="form-control form-control-sm chunk-pause-after" style="width:80px;" value="${chunk.pause_after ?? ''}" placeholder="default" min="0" step="50" onchange="updateChunk(${chunk.id}, 'pause_after', this.value === '' ? null : parseInt(this.value))">
-                            </div>
-                        </td>
-                        <td><span class="badge bg-${statusColor}">${escapeHtml(statusText(chunk.status))}</span></td>
-                        <td>
-                            <div class="d-flex align-items-center gap-2">
-                                ${actionArea}
-                                ${audioPlayer}
-                            </div>
-                        </td>
-                    </tr>
-                `;
-            }).join('');
+            if (isPlayingSequence) stopSequence();
+            drawChunkPage();
         }
-
-        cachedChunks = chunks;
 
         // If any chunk is generating, poll (without full redraw)
         if (chunks.some(c => c.status === 'generating')) {
@@ -369,8 +499,10 @@ window.toggleChunkExpand = (btn) => {
 
 window.insertChunkAfter = async (id) => {
     try {
+        await editsSaved;
         await API.post(`/api/chunks/${id}/insert`, {});
         await loadChunks(true);
+        showChunk(id + 1);
     } catch (e) {
         showToast('Could not insert the line: ' + e.message, 'error');
     }
@@ -381,6 +513,7 @@ let _undoTimer = null;
 
 window.deleteChunk = async (id) => {
     try {
+        await editsSaved;
         const res = await fetch(`/api/chunks/${id}`, { method: 'DELETE' });
         await API._handleError(res);
         const data = await res.json();
@@ -435,10 +568,12 @@ window.undoDeleteChunk = async (toastId) => {
             if (toast) toast.hide();
         }
 
+        const restored = _lastDeleted.at_index;
         _lastDeleted = null;
         clearTimeout(_undoTimer);
         showToast('Line restored', 'success');
         await loadChunks(true);
+        showChunk(restored);
     } catch (e) {
         showToast('Undo failed: ' + e.message, 'error');
     }
@@ -460,60 +595,42 @@ window.playSequence = async () => {
     btn.onclick = stopSequence;
     btn.classList.replace('btn-primary', 'btn-danger');
 
-    const audios = Array.from(document.querySelectorAll('.chunk-audio'));
-    if (audios.length === 0) {
-        stopSequence();
-        return;
-    }
-
-    let currentIndex = 0;
+    // From the first line of the page to the end of the chapter or book
+    const ids = chunksInView(cachedChunks).slice(chunkPage.current * CHUNKS_PER_PAGE)
+        .filter(c => c.audio_path).map(c => c.id);
+    let position = 0;
 
     const playNext = () => {
         if (!isPlayingSequence) return;
-
-        // Find next valid audio
-        while (currentIndex < audios.length) {
-            const audio = audios[currentIndex];
-            if (audio.getAttribute('src')) {
-                break;
-            }
-            currentIndex++;
-        }
-
-        if (currentIndex >= audios.length) {
+        if (position >= ids.length) {
             stopSequence();
             return;
         }
-
-        const audio = audios[currentIndex];
-        const tr = audio.closest('tr');
+        const id = ids[position++];
+        showChunk(id);
+        const tr = chunkRow(id);
+        const audio = tr && tr.querySelector('audio');
+        if (!audio) {
+            setTimeout(playNext, 0);
+            return;
+        }
 
         // Visual feedback
-        document.querySelectorAll('tr').forEach(r => r.classList.remove('table-primary'));
+        document.querySelectorAll('#chunks-table-body tr.table-primary').forEach(r => r.classList.remove('table-primary'));
         tr.classList.add('table-primary');
         tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
-        const playPromise = audio.play();
-
-        if (playPromise !== undefined) {
-            playPromise.catch(e => {
-                console.log("Play failed (empty or skipped):", e);
-                // If play fails, move next
-                currentIndex++;
-                playNext();
-            });
-        }
-
-        audio.onended = () => {
-            currentIndex++;
+        // A missing file reports both an error and a refused play(): go on once
+        let finished = false;
+        const next = () => {
+            if (finished) return;
+            finished = true;
+            audio.onended = audio.onerror = null;
             playNext();
         };
-
-        audio.onerror = () => {
-             console.log("Audio error, skipping");
-             currentIndex++;
-             playNext();
-        }
+        audio.onended = next;
+        audio.onerror = next;
+        audio.play().catch(next);
     };
 
     playNext();
@@ -522,9 +639,10 @@ window.playSequence = async () => {
 window.stopSequence = () => {
     isPlayingSequence = false;
     document.querySelectorAll('audio').forEach(a => {
+        a.onended = a.onerror = null;
+        if (a.paused) return;
         a.pause();
         a.currentTime = 0;
-        a.onended = null;
     });
     document.querySelectorAll('tr').forEach(r => r.classList.remove('table-primary'));
 
@@ -536,13 +654,32 @@ window.stopSequence = () => {
     }
 };
 
+let editVersion = 0;                  // grows at every edit
+let editsSaved = Promise.resolve();   // settles when the edits sent so far are saved
+
+// Save fields of a line, on the server and in cachedChunks (the pages are drawn from it)
+async function saveChunk(id, data) {
+    editVersion++;
+    const chunk = cachedChunks[id];
+    const old = { ...chunk };
+    if (chunk) {
+        Object.assign(chunk, data);
+        if ('text' in data || 'instruct' in data || 'speaker' in data) chunk.status = 'pending';
+        updateChunkRow(chunk);
+    }
+    const saving = API.post(`/api/chunks/${id}`, data);
+    editsSaved = Promise.allSettled([editsSaved, saving]);
+    try {
+        await saving;
+    } catch (e) {
+        if (chunk) Object.assign(chunk, old);
+        throw e;
+    }
+}
+
 window.updateChunk = async (id, field, value) => {
     try {
-        const data = {};
-        data[field] = value;
-        await API.post(`/api/chunks/${id}`, data);
-        // Don't reload entire table to preserve focus, but maybe update status badge if needed
-        // For now, next loadChunks will show updated status (pending)
+        await saveChunk(id, { [field]: value });
     } catch (e) {
         console.error("Update failed", e);
         showToast("Could not update the chunk", 'error');
@@ -551,7 +688,7 @@ window.updateChunk = async (id, field, value) => {
 
 // Save all pending edits from a row before generation
 async function saveRowEdits(id) {
-    const tr = document.querySelector(`tr[data-id="${id}"]`);
+    const tr = chunkRow(id);
     if (!tr) return;
 
     const inputs = tr.querySelectorAll('input, textarea');
@@ -575,9 +712,7 @@ async function saveRowEdits(id) {
 
     // Save all fields at once
     if (Object.keys(data).length > 0) {
-        console.log(`Saving chunk ${id} with data:`, data);
-        await API.post(`/api/chunks/${id}`, data);
-        console.log(`Chunk ${id} saved successfully`);
+        await saveChunk(id, data);
     }
 }
 
@@ -587,7 +722,7 @@ window.generateChunk = async (id) => {
         await saveRowEdits(id);
 
         // Skip empty lines
-        const tr = document.querySelector(`tr[data-id="${id}"]`);
+        const tr = chunkRow(id);
         if (tr) {
             const textArea = tr.querySelector('.chunk-text');
             if (textArea && !textArea.value.trim()) {
@@ -596,24 +731,7 @@ window.generateChunk = async (id) => {
             }
         }
 
-        // Optimistic UI update
-        if (tr) {
-            const statusBadge = tr.querySelector('.badge');
-            statusBadge.className = 'badge bg-warning';
-            statusBadge.innerText = 'generating';
-
-            // Replace button with progress bar
-            const container = tr.querySelector('.d-flex');
-            const btn = container.querySelector('button');
-            if (btn) {
-                 const progressBar = document.createElement('div');
-                 progressBar.className = 'progress';
-                 progressBar.style.width = '100px';
-                 progressBar.style.height = '20px';
-                 progressBar.innerHTML = '<div class="progress-bar progress-bar-striped progress-bar-animated bg-warning" role="progressbar" style="width: 100%"></div>';
-                 container.replaceChild(progressBar, btn);
-            }
-        }
+        markGenerating([id], false);
 
         await API.post(`/api/chunks/${id}/generate`, {});
 
@@ -627,6 +745,7 @@ window.generateChunk = async (id) => {
 
 window.cancelRender = async (skipApi = false) => {
     isRenderingAll = false;
+    document.querySelectorAll('#chunks-table-body tr.table-info').forEach(r => r.classList.remove('table-info'));
     document.getElementById('btn-batch-fast').style.display = 'inline-block';
     document.getElementById('btn-regen-all').style.display = 'inline-block';
     document.getElementById('btn-cancel-render').style.display = 'none';
@@ -665,7 +784,6 @@ async function watchBatchCompletion(indices) {
                 else if (c.status === 'error') failed++;
             }
             if (stillGenerating === 0) {
-                document.querySelectorAll('tr').forEach(r => r.classList.remove('table-info'));
                 cancelRender(true);
                 await loadChunks(false);
                 if (failed > 0) {
@@ -703,17 +821,7 @@ window.renderAll = async (regenerateAll = false) => {
 
         // Mark all chunks as generating in UI
         const indices = toProcess.map(c => c.id);
-        for (const id of indices) {
-            const tr = document.querySelector(`tr[data-id="${id}"]`);
-            if (tr) {
-                tr.classList.add('table-info');
-                const badge = tr.querySelector('.badge');
-                if (badge) {
-                    badge.className = 'badge bg-warning';
-                    badge.innerText = 'generating';
-                }
-            }
-        }
+        markGenerating(indices, true);
 
         // Call batch endpoint for parallel processing
         const response = await API.post('/api/generate_batch', { indices });
@@ -726,6 +834,7 @@ window.renderAll = async (regenerateAll = false) => {
         console.error("Render All error:", e);
         showToast("Error during generation: " + e.message, 'error');
         cancelRender(true);
+        loadChunks(false); // back to the real status of the lines
     }
 };
 
@@ -753,17 +862,7 @@ window.renderBatchFast = async (regenerateAll = false) => {
 
         // Mark all chunks as generating in UI
         const indices = toProcess.map(c => c.id);
-        for (const id of indices) {
-            const tr = document.querySelector(`tr[data-id="${id}"]`);
-            if (tr) {
-                tr.classList.add('table-info');
-                const badge = tr.querySelector('.badge');
-                if (badge) {
-                    badge.className = 'badge bg-warning';
-                    badge.innerText = 'generating';
-                }
-            }
-        }
+        markGenerating(indices, true);
 
         // Call fast batch endpoint (requires custom Qwen3-TTS)
         const response = await API.post('/api/generate_batch_fast', { indices });
@@ -776,6 +875,7 @@ window.renderBatchFast = async (regenerateAll = false) => {
         console.error("Batch Fast error:", e);
         showToast("Error during generation: " + e.message, 'error');
         cancelRender(true);
+        loadChunks(false); // back to the real status of the lines
     }
 };
 

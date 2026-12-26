@@ -117,7 +117,7 @@
  "Reset to defaults": "Standardwerte wiederherstellen",
  "Save configuration": "Konfiguration speichern",
  "Generate the script": "Skript erstellen",
- "Select book/novel (text, Markdown or EPUB)": "Buch/Roman auswählen (Text, Markdown oder EPUB)",
+ "Select book/novel (text, Markdown, EPUB or PDF)": "Buch/Roman auswählen (Text, Markdown, EPUB oder PDF)",
  "Single voice": "Einzelne Stimme",
  "— skips the LLM and reads the whole text with one voice": "— überspringt das LLM und liest den ganzen Text mit einer Stimme",
  "Voice name": "Name der Stimme",
@@ -755,9 +755,15 @@
  "Regenerate chapter": "Kapitel neu erzeugen",
  "Chapter title saved": "Kapiteltitel gespeichert",
  "Could not save the title:": "Der Titel konnte nicht gespeichert werden:",
- "The chapters of this book are not known (only EPUB files have them): they are looked for in the text, from headings such as \"Chapter 1\".": "Die Kapitel dieses Buchs sind nicht bekannt (nur EPUB-Dateien enthalten sie): Sie werden im Text anhand von Überschriften wie „Kapitel 1“ gesucht.",
+ "The chapters of this book are not known (they come from EPUB and PDF files): they are looked for in the text, from headings such as \"Chapter 1\".": "Die Kapitel dieses Buchs sind nicht bekannt (sie stammen aus EPUB- und PDF-Dateien): Sie werden im Text gesucht, anhand von Überschriften wie „Kapitel 1“.",
  "The M4B will be divided into the {n} chapters of the book. You can change their titles in the Editor tab.": "Die M4B wird in die {n} Kapitel des Buchs unterteilt. Die Titel kannst du im Tab Editor ändern.",
  "Chapters with lines still without audio: {n}. Those lines will be missing from the M4B.": "Kapitel mit Zeilen noch ohne Audio: {n}. Diese Zeilen fehlen in der M4B.",
  "Enter a title for the chapter.": "Gib einen Titel für das Kapitel ein.",
- "Chapter not found": "Kapitel nicht gefunden"
+ "Chapter not found": "Kapitel nicht gefunden",
+ "Lines {from}–{to} of {total}": "Zeilen {from}–{to} von {total}",
+ "Previous lines": "Vorherige Zeilen",
+ "Next lines": "Nächste Zeilen",
+ "Previous chapter": "Vorheriges Kapitel",
+ "Next chapter": "Nächstes Kapitel",
+ "(continued)": "(Fortsetzung)"
 };

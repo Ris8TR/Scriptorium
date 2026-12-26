@@ -69,3 +69,8 @@ body { background-color: var(--bs-tertiary-bg); }
 }
 .theme-toggle { color: var(--bs-navbar-color, rgba(255,255,255,0.55)); }
 .theme-toggle:hover { color: #fff; }
+/* Editor: chapter and page buttons, always in sight */
+.editor-nav { position: sticky; top: 0; z-index: 5; background-color: var(--bs-card-bg, var(--bs-body-bg)); }
+#chunks-table-body tr { scroll-margin-top: 50px; }
+@media (max-width: 900px) { #chunks-table-body tr { scroll-margin-top: 100px; } } /* the bar takes two lines */
+.chunk-chapter-row > td { background-color: var(--bs-secondary-bg); border-left: 4px solid #0d6efd; }

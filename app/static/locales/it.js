@@ -117,7 +117,7 @@
  "Reset to defaults": "Ripristina predefiniti",
  "Save configuration": "Salva configurazione",
  "Generate the script": "Genera lo script",
- "Select book/novel (text, Markdown or EPUB)": "Seleziona libro/romanzo (testo, Markdown o EPUB)",
+ "Select book/novel (text, Markdown, EPUB or PDF)": "Seleziona libro/romanzo (testo, Markdown, EPUB o PDF)",
  "Single voice": "Voce unica",
  "— skips the LLM and reads the whole text with one voice": "— salta l’LLM e legge tutto il testo con una sola voce",
  "Voice name": "Nome della voce",
@@ -755,9 +755,15 @@
  "Regenerate chapter": "Rigenera capitolo",
  "Chapter title saved": "Titolo del capitolo salvato",
  "Could not save the title:": "Impossibile salvare il titolo:",
- "The chapters of this book are not known (only EPUB files have them): they are looked for in the text, from headings such as \"Chapter 1\".": "I capitoli di questo libro non sono noti (li hanno solo i file EPUB): vengono cercati nel testo, dai titoli come «Capitolo 1».",
+ "The chapters of this book are not known (they come from EPUB and PDF files): they are looked for in the text, from headings such as \"Chapter 1\".": "I capitoli di questo libro non sono noti (si ricavano dai file EPUB e PDF): vengono cercati nel testo, a partire dai titoli come \"Capitolo 1\".",
  "The M4B will be divided into the {n} chapters of the book. You can change their titles in the Editor tab.": "L’M4B sarà diviso nei {n} capitoli del libro. Puoi cambiare i titoli nella scheda Editor.",
  "Chapters with lines still without audio: {n}. Those lines will be missing from the M4B.": "Capitoli con battute ancora senza audio: {n}. Quelle battute mancheranno nell’M4B.",
  "Enter a title for the chapter.": "Inserisci un titolo per il capitolo.",
- "Chapter not found": "Capitolo non trovato"
+ "Chapter not found": "Capitolo non trovato",
+ "Lines {from}–{to} of {total}": "Righe {from}–{to} di {total}",
+ "Previous lines": "Righe precedenti",
+ "Next lines": "Righe successive",
+ "Previous chapter": "Capitolo precedente",
+ "Next chapter": "Capitolo successivo",
+ "(continued)": "(continua)"
 };

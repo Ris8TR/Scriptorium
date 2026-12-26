@@ -79,6 +79,7 @@ async function loadScript(name) {
         showToast(loaded.series
             ? t('Script "{name}" loaded with the voices of the series "{series}".', {name, series: loaded.series})
             : `Script "${name}" loaded.`, 'success');
+        chunkPage.current = 0;
         await loadChunks(true);
         await loadVoices();
         loadSavedScripts();
@@ -344,6 +345,7 @@ async function seriesCloseCast(alreadySaved) {
             showToast('The script that was open before is back.', 'success');
         }
         await refreshSeriesBanner();
+        chunkPage.current = 0;
         await loadChunks(true);
         await loadVoices();
         if (document.getElementById('series-tab').style.display !== 'none') await loadSeriesTab();
@@ -358,6 +360,7 @@ async function seriesLoadBook(book) {
         await API.post(`/api/series/${encodeURIComponent(seriesState.current)}/load_book`, {book});
         showToast(t('Script "{name}" loaded with the voices of the series "{series}".',
             {name: book, series: (seriesState.list.find(x => x.id === seriesState.current) || {}).name || ''}), 'success');
+        chunkPage.current = 0;
         await loadChunks(true);
         await loadVoices();
     } catch (e) {

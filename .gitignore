@@ -29,6 +29,7 @@ audacity_export.tmp.zip
 m4b_cover.jpg
 temp_m4b_combined.wav
 temp_m4b_meta.txt
+temp_merge_meta.txt
 voicelines/
 scripts/
 app/config.json

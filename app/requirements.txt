@@ -15,4 +15,5 @@ transformers==4.57.3
 peft==0.18.1
 python-multipart==0.0.37
 aiofiles==24.1.0
+pypdfium2==5.16.1
 anthropic==2.16.0
