@@ -40,12 +40,15 @@ if errorlevel 4 (
 )
 if errorlevel 3 (
     set "TARGET=cpu"
+    set "PYVER=3.14"
     set "SIZE=about 1 GB"
 ) else if errorlevel 2 (
     set "TARGET=amd"
+    set "PYVER=3.12"
     set "SIZE=about 3 GB"
 ) else (
     set "TARGET=nvidia"
+    set "PYVER=3.14"
     set "SIZE=about 4 GB"
 )
 
@@ -63,13 +66,13 @@ if errorlevel 2 (
     exit /b 2
 )
 
-rem Python 3.12: the AMD wheels need it, and NVIDIA / CPU work with it too
+rem Python 3.14, except for AMD: the ROCm 7.2.1 wheels exist only for 3.12
 where uv >nul 2>&1
 if errorlevel 1 goto :venv_python
 
 echo.
-echo [1/4] Creating the environment ^(uv, Python 3.12^) ...
-uv venv --python 3.12 env_chatterbox
+echo [1/4] Creating the environment ^(uv, Python %PYVER%^) ...
+uv venv --python %PYVER% --python-preference only-managed env_chatterbox
 if errorlevel 1 goto :failed
 set "PIP=uv pip install --no-cache --python env_chatterbox\Scripts\python.exe"
 goto :install
@@ -93,21 +96,24 @@ set "PIP=env_chatterbox\Scripts\python.exe -m pip install --no-cache-dir"
 echo.
 echo [2/4] Installing PyTorch ^(%TARGET%^) ...
 if "%TARGET%"=="nvidia" (
-    %PIP% torch==2.7.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128
+    %PIP% torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 ) else if "%TARGET%"=="amd" (
     %PIP% %ROCM_URL%/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl %ROCM_URL%/rocm_sdk_devel-7.2.1-py3-none-win_amd64.whl %ROCM_URL%/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl %ROCM_URL%/rocm-7.2.1.tar.gz && %PIP% %ROCM_URL%/torch-2.9.1%%2Brocm7.2.1-cp312-cp312-win_amd64.whl %ROCM_URL%/torchaudio-2.9.1%%2Brocm7.2.1-cp312-cp312-win_amd64.whl
 ) else (
-    %PIP% torch==2.7.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cpu
+    %PIP% torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu
 )
 if errorlevel 1 goto :failed
 
-rem chatterbox-tts pins torch 2.6, which has no build for RTX 50 GPUs: it is
-rem installed without its dependencies, which are then listed here minus torch.
+rem Installed without its dependencies, which are then listed here: on Python 3.12
+rem chatterbox-tts pins torch 2.6, and it always asks for Gradio, used only by
+rem its demos.
+set "NUMPY=numpy>=2"
+if "%PYVER%"=="3.12" set "NUMPY=numpy<2"
 echo.
 echo [3/4] Installing Chatterbox ...
 %PIP% --no-deps chatterbox-tts==0.1.7
 if errorlevel 1 goto :failed
-%PIP% "numpy<2" librosa==0.11.0 s3tokenizer transformers==5.2.0 diffusers==0.29.0 "resemble-perth>=1.0.0" conformer==0.3.2 safetensors==0.5.3 spacy-pkuseg pykakasi==2.3.0 pyloudnorm omegaconf soundfile
+%PIP% "%NUMPY%" librosa==0.11.0 s3tokenizer transformers==5.2.0 diffusers==0.29.0 "resemble-perth>=1.0.0" conformer==0.3.2 safetensors==0.5.3 spacy-pkuseg pykakasi==2.3.0 pyloudnorm omegaconf soundfile
 if errorlevel 1 goto :failed
 
 echo.

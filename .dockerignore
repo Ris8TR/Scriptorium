@@ -1,5 +1,7 @@
 app/env/
 app/env_chatterbox/
+app/env_new/
+app/env_old/
 app/uploads/
 app/config.json
 app/flash-attention/

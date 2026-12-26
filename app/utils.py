@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import tempfile
@@ -136,3 +137,28 @@ def safe_extract_zip(zf, dest_dir):
         if os.path.commonpath([root, target]) != root:
             raise ValueError(f"Unsafe path in ZIP: {name}")
     zf.extractall(root)
+
+
+# Deeper than any script or cast; the entries the LLM writes are 2-3 levels deep.
+MAX_JSON_DEPTH = 64
+_JSON_STRUCTURE = re.compile(r'"(?:[^"\\]|\\.)*"|[\[{\]}]', re.DOTALL)
+
+
+def loads_llm_json(text):
+    """json.loads for text written by an LLM: absurd nesting is an ordinary JSON error.
+
+    A model stuck in a loop can answer with thousands of "[". json.loads then
+    raises RecursionError, which code expecting JSONDecodeError does not catch,
+    or (Python 3.14, which allows far deeper nesting) returns a structure that
+    breaks whatever walks through it later.
+    """
+    depth = 0
+    for m in _JSON_STRUCTURE.finditer(text):
+        c = m.group(0)
+        if c in ("[", "{"):
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise json.JSONDecodeError("Nested too deeply", text, m.start())
+        elif c in ("]", "}"):
+            depth = max(0, depth - 1)
+    return json.loads(text)

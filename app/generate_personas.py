@@ -9,7 +9,7 @@ import tempfile
 from openai import OpenAI
 
 from tts import TTSEngine, sanitize_filename
-from utils import atomic_json_write as _atomic_json_write, apply_llm_thinking
+from utils import atomic_json_write as _atomic_json_write, apply_llm_thinking, loads_llm_json
 import languages
 import prompt_library
 
@@ -49,7 +49,7 @@ def extract_json_object(text):
         return None
     obj_text = text[start:end]
     try:
-        return json.loads(obj_text)
+        return loads_llm_json(obj_text)
     except Exception:
         return None
 

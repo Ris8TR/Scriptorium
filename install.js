@@ -8,7 +8,9 @@ module.exports = {
     method: "shell.run",
     params: {
       path: "app",
-      message: "python -m venv env"
+      // Python 3.14; 3.12 where PyTorch has no 3.14 build (AMD, Intel Mac)
+      env: { UV_VENV_CLEAR: "1" },
+      message: "uv venv --python {{gpu === 'amd' || (platform === 'darwin' && arch !== 'arm64') ? '3.12' : '3.14'}} --python-preference only-managed env"
     }
   }, {
     method: "shell.run",
@@ -27,8 +29,7 @@ module.exports = {
       uri: "torch.js",
       params: {
         path: "app",
-        venv: "env",
-        flashattention: true
+        venv: "env"
       }
     }
   }, {

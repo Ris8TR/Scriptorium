@@ -26,7 +26,7 @@ import re
 from collections import defaultdict
 
 import languages
-from utils import atomic_json_write, msg
+from utils import atomic_json_write, loads_llm_json, msg
 
 NARRATOR_LABELS = frozenset({"NARRATOR", "NARRATORE", "NARRATION", "NARRATIVE", "NARRATEUR",
                              "NARRADOR", "ERZÄHLER"})
@@ -177,7 +177,7 @@ def _extract_json(text):
     if start == -1 or end <= start:
         return None
     try:
-        return json.loads(text[start: end + 1])
+        return loads_llm_json(text[start: end + 1])
     except (json.JSONDecodeError, ValueError):
         return None
 
@@ -191,7 +191,7 @@ def _extract_items(text):
     items = []
     for m in re.finditer(r"\{[^{}]*\}", text or ""):
         try:
-            obj = json.loads(m.group(0))
+            obj = loads_llm_json(m.group(0))
         except (json.JSONDecodeError, ValueError):
             continue
         if isinstance(obj, dict) and (obj.get("name") or obj.get("nome")):

@@ -9,7 +9,7 @@ from openai import OpenAI
 import languages
 import prompt_library
 import script_progress as sp
-from utils import apply_llm_thinking, reasoning_text, msg, msg_text
+from utils import apply_llm_thinking, loads_llm_json, reasoning_text, msg, msg_text
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PROGRESS_PATH = sp.progress_path(ROOT_DIR)
@@ -113,7 +113,7 @@ def repair_json_array(json_text):
 
     # Try parsing as-is first
     try:
-        result = json.loads(json_text)
+        result = loads_llm_json(json_text)
         if isinstance(result, list):
             return _filter_entries(result)
     except json.JSONDecodeError:
@@ -122,7 +122,7 @@ def repair_json_array(json_text):
     # Fix 1: Add missing commas between objects (}\s*{" -> },\n{")
     fixed = re.sub(r'\}\s*\{', '},\n{', json_text)
     try:
-        result = json.loads(fixed)
+        result = loads_llm_json(fixed)
         if isinstance(result, list):
             return _filter_entries(result)
     except json.JSONDecodeError:
@@ -131,7 +131,7 @@ def repair_json_array(json_text):
     # Fix 2: Remove trailing commas before ]
     fixed = re.sub(r',\s*\]', ']', fixed)
     try:
-        result = json.loads(fixed)
+        result = loads_llm_json(fixed)
         if isinstance(result, list):
             return _filter_entries(result)
     except json.JSONDecodeError:
@@ -145,7 +145,7 @@ def repair_json_array(json_text):
 
     for match in matches:
         try:
-            entry = json.loads(match)
+            entry = loads_llm_json(match)
             entries.append(entry)
         except json.JSONDecodeError:
             continue
@@ -161,7 +161,7 @@ def repair_json_array(json_text):
             # Ensure it starts with [
             if not truncated.strip().startswith('['):
                 truncated = '[' + truncated
-            result = json.loads(truncated)
+            result = loads_llm_json(truncated)
             if isinstance(result, list):
                 return _filter_entries(result)
         except json.JSONDecodeError:

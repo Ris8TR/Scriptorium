@@ -15,12 +15,29 @@ cd /d "%APP_DIR%"
 
 set "ROCM_URL=https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1"
 
+rem The new environment is built in env_new, beside the one in use, and takes
+rem its place only at the end (activate_env.bat). An environment with a Python
+rem that still gets security fixes is left alone.
+set "UPGRADE="
 if exist "env\Scripts\python.exe" (
-    echo The environment already exists in "%APP_DIR%\env".
-    echo To reinstall it, delete that folder and run this file again.
+    "env\Scripts\python.exe" -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 12) else 1)"
+    if not errorlevel 1 (
+        echo The environment already exists in "%APP_DIR%\env".
+        echo To reinstall it, delete that folder and run this file again.
+        exit /b 1
+    )
+    set "UPGRADE=1"
+)
+if not defined UPGRADE goto :intro
+rem Windows would let the folder be renamed under a running program: look for one
+set "ENV_DIR=%CD%\env\"
+powershell -NoProfile -Command "if (Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($env:ENV_DIR, 'OrdinalIgnoreCase') }) { exit 1 }"
+if errorlevel 1 (
+    echo [ERROR] app\env is in use: close Scriptorium and run this file again.
     exit /b 1
 )
 
+:intro
 echo.
 echo ===========================================================
 echo  Scriptorium setup for AMD Radeon GPUs ^(ROCm 7.2.1^)
@@ -35,6 +52,13 @@ echo  the first time you generate audio.
 echo  Needs the AMD Adrenalin driver 26.2.2 or newer and a GPU
 echo  supported by ROCm on Windows ^(e.g. Radeon RX 9000 series^).
 echo ===========================================================
+if defined UPGRADE (
+    echo  This updates the existing environment, which uses an old Python.
+    echo  The old one stays in use until the new one passes the checks,
+    echo  then it is kept in app\env_old. Your books, scripts and voices
+    echo  are not touched.
+    echo ===========================================================
+)
 echo.
 choice /c YN /m "Start the download"
 if errorlevel 2 (
@@ -42,15 +66,19 @@ if errorlevel 2 (
     exit /b 2
 )
 
-rem The AMD wheels exist only for Python 3.12; uv downloads it by itself
+rem The ROCm 7.2.1 wheels exist only for Python 3.12 (security fixes until
+rem October 2028); uv downloads it by itself. The newer ROCm 7.14 has Python 3.14
+rem wheels, but on a Radeon RX 9060 XT it stopped answering at the first
+rem operation (December 2026).
+if exist "env_new" rmdir /s /q "env_new"
 where uv >nul 2>&1
 if errorlevel 1 goto :venv_python
 
 echo.
 echo [1/4] Creating the virtual environment ^(uv, Python 3.12^) ...
-uv venv --python 3.12 env
+uv venv --python 3.12 --python-preference only-managed env_new
 if errorlevel 1 goto :failed
-set "PIP=uv pip install --no-cache --python env\Scripts\python.exe"
+set "PIP=uv pip install --no-cache --python env_new\Scripts\python.exe"
 goto :install
 
 :venv_python
@@ -63,10 +91,10 @@ if errorlevel 1 (
 )
 echo.
 echo [1/4] Creating the virtual environment with Python 3.12 ...
-py -3.12 -m venv env
+py -3.12 -m venv env_new
 if errorlevel 1 goto :failed
-"env\Scripts\python.exe" -m pip install --upgrade pip
-set "PIP=env\Scripts\python.exe -m pip install --no-cache-dir"
+"env_new\Scripts\python.exe" -m pip install --upgrade pip
+set "PIP=env_new\Scripts\python.exe -m pip install --no-cache-dir"
 
 :install
 echo.
@@ -85,8 +113,8 @@ echo [4/4] Installing the requirements and qwen-tts ...
 %PIP% -r ..\requirements.txt
 if errorlevel 1 goto :failed
 
-echo.
-"env\Scripts\python.exe" -c "import torch; print('PyTorch', torch.__version__, '- GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'NOT FOUND, it will run on CPU (check the AMD driver)')"
+call "%~dp0activate_env.bat"
+if errorlevel 1 goto :failed
 echo.
 echo Environment ready.
 exit /b 0
@@ -95,5 +123,6 @@ exit /b 0
 echo.
 echo [ERROR] Setup failed: removing the incomplete environment.
 cd /d "%APP_DIR%"
-if exist "env" rmdir /s /q "env"
+if exist "env_new" rmdir /s /q "env_new"
+if defined UPGRADE echo The environment you were using is unchanged.
 exit /b 1

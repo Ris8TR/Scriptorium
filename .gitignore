@@ -4,6 +4,8 @@ venv
 env
 app/env/
 app/env_chatterbox/
+app/env_new/
+app/env_old/
 .env
 .*
 !.github/

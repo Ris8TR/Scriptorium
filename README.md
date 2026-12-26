@@ -7,7 +7,7 @@
 **Turn any book into a fully voiced audiobook**: an LLM writes the script, AI voices read every character.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-c9a227)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12-3776AB?logo=python&logoColor=white)](#installation)
+[![Python](https://img.shields.io/badge/python-3.14%20%7C%203.12-3776AB?logo=python&logoColor=white)](#installation)
 [![Qwen3-TTS](https://img.shields.io/badge/voices-Qwen3--TTS%20%C2%B7%20Chatterbox-8b6f47)](#features)
 [![NVIDIA CUDA](https://img.shields.io/badge/NVIDIA-CUDA%2012.8-76B900?logo=nvidia&logoColor=white)](#gpu-compatibility)
 [![AMD ROCm](https://img.shields.io/badge/AMD-ROCm-ED1C24?logo=amd&logoColor=white)](#gpu-compatibility)
@@ -59,6 +59,7 @@ Click a section to open it.
 #### 🪟 Windows
 
 - **Windows launcher** — `start_windows.bat` starts the app and, on the first run, asks for NVIDIA or AMD and installs the environment (see [Option A](#option-a-windows-launcher-nvidia-or-amd)). AMD Radeon GPUs can use ROCm on Windows.
+- **Current Python and libraries** — Python 3.14 (3.12 for AMD and Docker) instead of the retired 3.10, PyTorch 2.11 and an up-to-date web stack; older installations are updated side by side, with the old environment kept as a backup.
 - **Windows robustness** — native crashes (CUDA aborts, access violations) are written to `logs/crash.log` instead of closing the window silently; JSON saves retry when Windows reports the file as in use (antivirus, the app reading it).
 
 </details>
@@ -142,8 +143,8 @@ Click a section to open it.
 
 | GPU | OS | Status | Driver Requirement | Notes |
 |-----|-----|--------|-------------------|-------|
-| **NVIDIA** | Windows | Full support | Driver 550+ (CUDA 12.8) | Flash attention included for faster encoding |
-| **NVIDIA** | Linux | Full support | Driver 550+ (CUDA 12.8) | Flash attention + triton included |
+| **NVIDIA** | Windows | Full support | Driver 550+ (CUDA 12.8) | Python 3.14, PyTorch 2.11 |
+| **NVIDIA** | Linux | Full support | Driver 550+ (CUDA 12.8) | Python 3.14, PyTorch 2.11 |
 | **AMD** | Linux | Full support | ROCm 6.3+ | ROCm optimizations applied automatically |
 | **AMD** | Windows | Experimental (this fork) | Adrenalin 26.2.2+ | ROCm 7.2.1 for Windows, installed by `install/windows_rocm.bat` (Radeon RX 9000 and other GPUs supported by AMD's Windows PyTorch). Not tested as much as Linux |
 | **Apple Silicon** | macOS | CPU only | N/A | MPS acceleration is not currently supported. Functional but slow |
@@ -165,12 +166,13 @@ Double-click `start_windows.bat` in the project folder. The first time, when `ap
 
 | Choice | Installer | Installs | Download | Disk |
 |--------|-----------|----------|----------|------|
-| 1 — NVIDIA | `install/windows_cuda.bat` | Python 3.10, PyTorch 2.7.0 CUDA 12.8, flash-attention | about 4 GB | about 8 GB |
+| 1 — NVIDIA | `install/windows_cuda.bat` | Python 3.14, PyTorch 2.11.0 CUDA 12.8 | about 4 GB | about 8 GB |
 | 2 — AMD Radeon | `install/windows_rocm.bat` | Python 3.12, ROCm SDK 7.2.1 and PyTorch 2.9.1 for Windows (AMD wheels) | about 3 GB | about 7 GB |
 
 Each installer shows what it will download and asks for confirmation before starting. It then installs `app/requirements.txt` and `qwen-tts`, prints whether PyTorch sees the GPU, and removes the half-built environment if a step fails, so the next start begins again from scratch. The TTS models (about 3.5 GB each) are downloaded later, the first time you generate audio.
 
-- With [uv](https://docs.astral.sh/uv/) installed the right Python version is downloaded automatically; without it, install Python 3.10 (NVIDIA) or 3.12 (AMD) from [python.org](https://www.python.org/downloads/).
+- With [uv](https://docs.astral.sh/uv/) installed the right Python version is downloaded automatically; without it, install Python 3.14 (NVIDIA) or 3.12 (AMD) from [python.org](https://www.python.org/downloads/).
+- **Updating an older installation**: Python 3.10 no longer gets security fixes, so `start_windows.bat` offers to update environments that still use it. The new environment is built beside the old one and replaces it only after it passes a check (every library loads, the GPU computes); the old one is kept in `app\env_old`, about 8 GB you can delete later. If anything fails, or you say no, the environment you have keeps working.
 - NVIDIA needs driver 550 or newer; AMD needs Adrenalin 26.2.2 or newer and a GPU supported by [PyTorch for ROCm on Windows](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/windows/install-pytorch.html).
 - The installers can also be run on their own. To reinstall, delete `app\env` and start again.
 
@@ -205,7 +207,7 @@ Requires [Docker](https://docs.docker.com/get-docker/) with the [NVIDIA Containe
 
 ### Option D: Manual install with pip
 
-For Linux, macOS, or anyone who prefers to set things up by hand, with Python 3.10–3.12. For AMD GPUs on Windows use [Option A](#option-a-windows-launcher-nvidia-or-amd): it installs AMD's ROCm wheels, which pip cannot find on its own.
+For Linux, macOS, or anyone who prefers to set things up by hand, with Python 3.14 (3.12 and 3.13 work too). For AMD GPUs on Windows use [Option A](#option-a-windows-launcher-nvidia-or-amd): it installs AMD's ROCm wheels, which pip cannot find on its own.
 
 ```bash
 git clone https://github.com/Ris8TR/alexandria-audiobook.git
@@ -214,9 +216,9 @@ python -m venv app/env
 source app/env/bin/activate          # Windows: app\env\Scripts\activate
 
 # 1. PyTorch for your hardware, first (otherwise pip picks the CPU-only build)
-pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128   # NVIDIA
+pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128   # NVIDIA
 # pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.3                   # AMD on Linux
-# pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cpu  # CPU only
+# pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu  # CPU only
 
 # 2. Everything else: one file, it includes app/requirements.txt and qwen-tts
 pip install -r requirements.txt
@@ -236,7 +238,7 @@ It needs other versions of `transformers` and `numpy` than Qwen3-TTS, so it gets
 | | |
 |---|---|
 | **Windows** | Run `install/chatterbox.bat` and pick NVIDIA (CUDA 12.8), AMD (ROCm 7.2.1, experimental) or CPU. It downloads about 4 GB (NVIDIA), asks before starting, and checks the result. |
-| **Linux / manual** | `python3.12 -m venv app/env_chatterbox`, then in it: PyTorch for your GPU (e.g. `pip install torch==2.7.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128`), `pip install --no-deps chatterbox-tts==0.1.7`, and `pip install "numpy<2" librosa==0.11.0 s3tokenizer transformers==5.2.0 diffusers==0.29.0 "resemble-perth>=1.0.0" conformer==0.3.2 safetensors==0.5.3 spacy-pkuseg pykakasi==2.3.0 pyloudnorm omegaconf soundfile`. (`chatterbox-tts` pins PyTorch 2.6, which has no build for RTX 50 GPUs: that is why it is installed without its dependencies.) |
+| **Linux / manual** | `python3.14 -m venv app/env_chatterbox`, then in it: PyTorch for your GPU (e.g. `pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128`), `pip install --no-deps chatterbox-tts==0.1.7`, and `pip install "numpy>=2" librosa==0.11.0 s3tokenizer transformers==5.2.0 diffusers==0.29.0 "resemble-perth>=1.0.0" conformer==0.3.2 safetensors==0.5.3 spacy-pkuseg pykakasi==2.3.0 pyloudnorm omegaconf soundfile`. (`chatterbox-tts` is installed without its dependencies because it always asks for Gradio, used only by its demos.) |
 | **Use it** | Setup → *Engine for cloned voices* → **Chatterbox Multilingual**. *Expressiveness* (0.25–2, default 0.5) makes delivery more emotional; *Voice guidance* (0–1, default 0.5) lower gives slower, calmer pacing. |
 
 Good to know:
@@ -1250,7 +1252,9 @@ alexandria-audiobook/
 ├── install/                   # Windows installers, started by start_windows.bat or by hand
 │   ├── windows_cuda.bat       # app/env for NVIDIA GPUs (CUDA 12.8)
 │   ├── windows_rocm.bat       # app/env for AMD GPUs (ROCm 7.2.1)
-│   └── chatterbox.bat         # optional Chatterbox Multilingual environment (app/env_chatterbox)
+│   ├── chatterbox.bat         # optional Chatterbox Multilingual environment (app/env_chatterbox)
+│   ├── activate_env.bat       # last step: checks the new environment and swaps it in
+│   └── check_env.py           # the check: libraries load, the GPU computes
 ├── docs/                      # Extra documentation
 │   ├── VOICE_REFERENCE.md     # Voice types and settings in depth
 │   ├── lora.md                # LoRA training guide
