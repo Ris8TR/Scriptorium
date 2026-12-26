@@ -679,9 +679,9 @@ Vocalizations are written as real pronounceable text that the TTS speaks directl
 **Individual Voicelines (for DAW editing):**
 ```
 voicelines/
-├── voiceline_0001_narrator.mp3
-├── voiceline_0002_elena.mp3
-├── voiceline_0003_marcus.mp3
+├── voiceline_0001_narrator_5f0c2a91.mp3
+├── voiceline_0002_elena_b7d41e08.mp3
+├── voiceline_0003_marcus_c93a6f52.mp3
 └── ...
 ```
 

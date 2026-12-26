@@ -7,6 +7,7 @@ import zipfile
 import io
 import re
 import time
+import uuid
 import logging
 import audio_chapters
 import languages
@@ -29,6 +30,22 @@ VOICELINE_MP3_BITRATE = "160k"  # MP3 maximum at 24 kHz (MPEG-2)
 AUDIOBOOK_MP3_BITRATE = "128k"
 
 MAX_CHUNK_CHARS = 500
+
+LINE_CHANGED = "The line was edited during the generation: generate it again"
+
+
+def _voiceline_name(index, speaker):
+    """New file name for the audio of a line, never used before.
+
+    Lines are renumbered when one is inserted or deleted: a name made only of
+    number and speaker would overwrite the audio of another line.
+    """
+    return f"voiceline_{index + 1:04d}_{sanitize_filename(speaker)}_{uuid.uuid4().hex[:8]}"
+
+
+def _spoken(chunk):
+    """What the audio of a line depends on, to notice edits made while it is generated."""
+    return (chunk.get("text", ""), chunk.get("instruct", "") or "", chunk.get("speaker", ""))
 
 def get_speaker(entry):
     """Get speaker from entry, checking both 'speaker' and 'type' fields."""
@@ -123,6 +140,7 @@ class ProjectManager:
 
         self.engine = None
         self._chunks_lock = threading.Lock()  # Thread-safe file writes
+        self._audio_readers = 0  # merges and exports that are reading the voicelines
         self._no_chapters_key = None  # chunks already checked and found without chapters
 
     def get_engine(self):
@@ -159,9 +177,10 @@ class ProjectManager:
             try:
                 with open(self.chunks_path, "r", encoding="utf-8") as f:
                     return json.load(f)
-            except (json.JSONDecodeError, ValueError) as e:
-                print(f"WARNING: chunks.json is corrupted ({e}). Regenerating from script...")
-                os.remove(self.chunks_path)
+            except ValueError:
+                chunks = self._set_aside_corrupted_chunks()
+                if chunks is not None:
+                    return chunks
 
         # If no chunks (or corrupted), generate from script
         if os.path.exists(self.script_path):
@@ -187,6 +206,24 @@ class ProjectManager:
             return chunks
 
         return []
+
+    def _set_aside_corrupted_chunks(self):
+        """Rename an unreadable chunks.json (it holds the edits and the audio of every line).
+
+        Returns the chunks if another thread has replaced the file meanwhile, else None.
+        """
+        with self._chunks_lock:
+            try:
+                with open(self.chunks_path, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except FileNotFoundError:
+                return None
+            except ValueError as e:
+                aside = f"{self.chunks_path}.corrupt-{time.time_ns()}"
+                os.replace(self.chunks_path, aside)
+                logger.warning(f"chunks.json is corrupted ({e}): kept as {os.path.basename(aside)}, "
+                               "starting again from the script")
+                return None
 
     def _series_open(self):
         """While the cast of a series is open the script holds several books: no chapters."""
@@ -288,6 +325,80 @@ class ProjectManager:
         with self._chunks_lock:
             atomic_json_write(chunks, self.chunks_path)
 
+    def _modify_chunks(self, change):
+        """Run change(chunks) on the current chunks and save them, all under the lock.
+
+        Returns the chunks, or None when there are none. Loading, changing and
+        saving separately would drop what other threads wrote in between.
+        """
+        with self._chunks_lock:
+            if not os.path.exists(self.chunks_path):
+                return None
+            with open(self.chunks_path, "r", encoding="utf-8") as f:
+                chunks = json.load(f)
+            change(chunks)
+            atomic_json_write(chunks, self.chunks_path)
+            return chunks
+
+    def reset_generating(self, indices=None):
+        """Put lines left "generating" back to "pending" (all, or only indices); returns how many."""
+        wanted = None if indices is None else set(indices)
+        reset = []
+
+        def change(chunks):
+            for i, chunk in enumerate(chunks):
+                if chunk.get("status") == "generating" and (wanted is None or i in wanted):
+                    chunk["status"] = "pending"
+                    reset.append(i)
+
+        self._modify_chunks(change)
+        return len(reset)
+
+    def _store_audio(self, audio, sent):
+        """Attach new audio files to their lines: {index: path}, sent {index: _spoken() when started}.
+
+        A line edited meanwhile stays "pending" and the new file is discarded.
+        Returns the indices that were stored.
+        """
+        stored, unused = [], []
+
+        def change(chunks):
+            for idx, path in audio.items():
+                if idx < len(chunks) and _spoken(chunks[idx]) == sent[idx]:
+                    old = chunks[idx].get("audio_path")
+                    chunks[idx].update(status="done", audio_path=path)
+                    stored.append(idx)
+                    if old:
+                        unused.append(old)
+                else:
+                    if idx < len(chunks) and chunks[idx].get("status") == "generating":
+                        chunks[idx]["status"] = "pending"
+                    unused.append(path)
+            in_use = {c.get("audio_path") for c in chunks}
+            unused[:] = [path for path in unused if path not in in_use]
+
+        if self._modify_chunks(change) is None:
+            unused = list(audio.values())
+        for path in unused:
+            self._delete_voiceline(path)
+        return stored
+
+    def _delete_voiceline(self, path):
+        """Delete the replaced audio of a line.
+
+        The file is left there while it is being played (Windows) or while a
+        merge or an export may still have to read it.
+        """
+        if self._audio_readers:
+            return
+        full = os.path.abspath(os.path.join(self.root_dir, path))
+        if os.path.dirname(full) != os.path.abspath(self.voicelines_dir):
+            return
+        try:
+            os.remove(full)
+        except OSError:
+            pass
+
     def _update_chunk_fields(self, index, **fields):
         """Atomically update fields on a single chunk (thread-safe read-modify-write).
 
@@ -377,13 +488,16 @@ class ProjectManager:
             return chunks
 
     def update_chunk(self, index, data):
-        chunks = self.load_chunks()
-        if 0 <= index < len(chunks):
+        self.load_chunks()  # creates chunks.json from the script when it is missing
+        updated = []
+
+        def change(chunks):
+            if not (0 <= index < len(chunks)):
+                return
             chunk = chunks[index]
-            # Update fields
-            if "text" in data: chunk["text"] = data["text"]
-            if "instruct" in data: chunk["instruct"] = data["instruct"]
-            if "speaker" in data: chunk["speaker"] = data["speaker"]
+            for key in ("text", "instruct", "speaker"):
+                if key in data:
+                    chunk[key] = data[key]
 
             # pause_after: set or clear (None removes the key)
             if "pause_after" in data:
@@ -395,18 +509,19 @@ class ProjectManager:
             # If text/instruct/speaker changed, reset status (but keep old audio until regen)
             if "text" in data or "instruct" in data or "speaker" in data:
                 chunk["status"] = "pending"
+            updated.append(chunk)
 
-            self.save_chunks(chunks)
-            return chunk
-        return None
+        self._modify_chunks(change)
+        return updated[0] if updated else None
 
     def generate_chunk_audio(self, index):
         chunks = self.load_chunks()
         if not (0 <= index < len(chunks)):
             return False, "Invalid chunk index"
 
-        chunk = chunks[index]
-        self._update_chunk_fields(index, status="generating")
+        chunk = self._update_chunk_fields(index, status="generating")
+        if chunk is None:
+            return False, "Invalid chunk index"
 
         try:
             engine = self.get_engine()
@@ -446,7 +561,7 @@ class ProjectManager:
                 print(f"Generated WAV size: {os.path.getsize(temp_path)} bytes")
 
                 # Try to convert to mp3, fallback to wav if ffmpeg missing
-                filename_base = f"voiceline_{index+1:04d}_{sanitize_filename(speaker_to_use)}"
+                filename_base = _voiceline_name(index, speaker_to_use)
                 audio_path = None
 
                 try:
@@ -482,7 +597,7 @@ class ProjectManager:
 
                     audio_path = f"voicelines/{wav_filename}"
 
-                self._update_chunk_fields(index, status="done", audio_path=audio_path)
+                stored = self._store_audio({index: audio_path}, {index: _spoken(chunk)})
 
                 # Cleanup with retry (may be locked by pydub/ffmpeg on Windows)
                 if os.path.exists(temp_path):
@@ -496,6 +611,8 @@ class ProjectManager:
                             else:
                                 print(f"Warning: Could not delete temp file {temp_path}")
 
+                if not stored:
+                    return False, LINE_CHANGED
                 return True, audio_path
             else:
                 self._update_chunk_fields(index, status="error")
@@ -522,6 +639,15 @@ class ProjectManager:
         Each file is decoded by an ffmpeg process, so they are loaded 8 at a time
         (order is preserved). progress: optional callable(done, total).
         """
+        with self._chunks_lock:
+            self._audio_readers += 1
+        try:
+            return self._read_chunks_audio(progress)
+        finally:
+            with self._chunks_lock:
+                self._audio_readers -= 1
+
+    def _read_chunks_audio(self, progress):
         from concurrent.futures import ThreadPoolExecutor
 
         chunks = self.load_chunks()
@@ -974,13 +1100,7 @@ class ProjectManager:
             # Reset remaining "generating" chunks to "pending"
             if cancelled:
                 done_indices = set(results["completed"]) | {idx for idx, _ in results["failed"]}
-                chunks = self.load_chunks()
-                if chunks:
-                    for idx in indices:
-                        if idx not in done_indices and 0 <= idx < len(chunks) and chunks[idx].get("status") == "generating":
-                            chunks[idx]["status"] = "pending"
-                            results["cancelled"] += 1
-                    self.save_chunks(chunks)
+                results["cancelled"] = self.reset_generating(set(indices) - done_indices)
 
         print(f"Parallel generation complete: {len(results['completed'])} succeeded, "
               f"{len(results['failed'])} failed, {results['cancelled']} cancelled")
@@ -1074,10 +1194,12 @@ class ProjectManager:
             return results
 
         # Mark all chunks as generating
-        for idx in indices:
-            if 0 <= idx < len(chunks):
-                chunks[idx]["status"] = "generating"
-        self.save_chunks(chunks)
+        def mark_generating(current):
+            for idx in indices:
+                if idx < len(current):
+                    current[idx]["status"] = "generating"
+
+        chunks = self._modify_chunks(mark_generating) or []
 
         # Optionally reorder indices so same voice-type chunks are contiguous.
         # This produces larger homogeneous batches (e.g. all custom voices
@@ -1098,7 +1220,11 @@ class ProjectManager:
 
             print(f"Batch {batch_num + 1}/{len(batches)}: {len(batch_indices)} chunks")
 
-            # Build batch request data
+            # Build batch request data from the current text of the lines
+            chunks = self.load_chunks()
+            sent = {idx: _spoken(chunks[idx]) for idx in batch_indices if idx < len(chunks)}
+            audio = {}  # index -> new audio file
+            errors = []  # indices that failed
             batch_chunks = []
             for idx in batch_indices:
                 if 0 <= idx < len(chunks):
@@ -1116,32 +1242,24 @@ class ProjectManager:
             # Call batch TTS with single seed
             batch_results = engine.generate_batch(batch_chunks, voice_config, self.root_dir, batch_seed)
 
-            # Process completed chunks - convert to MP3 and update status
-            chunks = self.load_chunks()  # Reload for each batch
+            # Convert the completed lines to MP3; chunks.json is updated once at the end
 
             for idx in batch_results["completed"]:
-                if not (0 <= idx < len(chunks)):
-                    print(f"Chunk {idx} skipped: index out of range (chunks changed during generation?)")
-                    results["failed"].append((idx, "Index out of range after reload"))
-                    continue
-
                 temp_path = os.path.join(self.root_dir, f"temp_batch_{idx}.wav")
 
                 if not os.path.exists(temp_path):
                     results["failed"].append((idx, "Temp audio file not found"))
-                    chunks[idx]["status"] = "error"
+                    errors.append(idx)
                     continue
 
                 try:
-                    chunk = chunks[idx]
-                    speaker = chunk.get("speaker", "unknown")
-                    filename_base = f"voiceline_{idx+1:04d}_{sanitize_filename(speaker)}"
+                    filename_base = _voiceline_name(idx, chunks[idx].get("speaker", "unknown"))
 
                     try:
                         segment = AudioSegment.from_file(temp_path)
                         if len(segment) == 0:
                             results["failed"].append((idx, "Audio has 0 duration"))
-                            chunks[idx]["status"] = "error"
+                            errors.append(idx)
                             continue
 
                         mp3_filename = f"{filename_base}.mp3"
@@ -1156,7 +1274,7 @@ class ProjectManager:
                             os.remove(mp3_filepath)
                             raise RuntimeError("MP3 export produced invalid file")
 
-                        chunks[idx]["audio_path"] = f"voicelines/{mp3_filename}"
+                        audio[idx] = f"voicelines/{mp3_filename}"
 
                     except Exception as e:
                         if "invalid file" not in str(e).lower():
@@ -1164,11 +1282,7 @@ class ProjectManager:
                         wav_filename = f"{filename_base}.wav"
                         wav_filepath = os.path.join(self.voicelines_dir, wav_filename)
                         shutil.copy(temp_path, wav_filepath)
-                        chunks[idx]["audio_path"] = f"voicelines/{wav_filename}"
-
-                    chunks[idx]["status"] = "done"
-                    results["completed"].append(idx)
-                    print(f"Chunk {idx} completed: {chunks[idx]['audio_path']}")
+                        audio[idx] = f"voicelines/{wav_filename}"
 
                     if os.path.exists(temp_path):
                         for attempt in range(3):
@@ -1184,28 +1298,36 @@ class ProjectManager:
                 except Exception as e:
                     print(f"Error processing chunk {idx}: {e}")
                     results["failed"].append((idx, str(e)))
-                    chunks[idx]["status"] = "error"
+                    errors.append(idx)
 
             for idx, error in batch_results["failed"]:
-                if 0 <= idx < len(chunks):
-                    chunks[idx]["status"] = "error"
+                errors.append(idx)
                 results["failed"].append((idx, error))
 
-            self.save_chunks(chunks)
+            stored = set(self._store_audio(audio, sent))
+            for idx, path in audio.items():
+                if idx in stored:
+                    results["completed"].append(idx)
+                    print(f"Chunk {idx} completed: {path}")
+                else:
+                    results["failed"].append((idx, LINE_CHANGED))
+                    print(f"Chunk {idx}: {LINE_CHANGED}")
+
+            if errors:
+                def mark_errors(current):
+                    for idx in errors:
+                        # a line edited meanwhile is already "pending" again
+                        if idx < len(current) and current[idx].get("status") == "generating":
+                            current[idx]["status"] = "error"
+
+                self._modify_chunks(mark_errors)
 
             if progress_callback:
                 progress_callback(len(results["completed"]), len(results["failed"]), total)
 
         # Reset remaining "generating" chunks to "pending" on cancel or completion
         done_indices = set(results["completed"]) | {idx for idx, _ in results["failed"]}
-        chunks = self.load_chunks()
-        if chunks:
-            for idx in indices:
-                if idx not in done_indices and 0 <= idx < len(chunks) and chunks[idx].get("status") == "generating":
-                    chunks[idx]["status"] = "pending"
-                    results["cancelled"] += 1
-            if results["cancelled"]:
-                self.save_chunks(chunks)
+        results["cancelled"] = self.reset_generating(set(indices) - done_indices)
 
         print(f"Batch generation complete: {len(results['completed'])} succeeded, "
               f"{len(results['failed'])} failed, {results['cancelled']} cancelled")

@@ -9,7 +9,7 @@ import prompt_library
 import time
 
 import script_progress as sp
-from utils import apply_llm_thinking, reasoning_text, atomic_json_write, msg, msg_text
+from utils import apply_llm_thinking, config_path as settings_path, reasoning_text, atomic_json_write, msg, msg_text
 from generate_script import clean_json_string, repair_json_array, salvage_json_entries, sanitize_speakers
 
 # A reviewed batch must keep at least this share of the original words (the
@@ -460,7 +460,7 @@ def main():
             print(f"Warning: Source file not found: {args.source}")
 
     # Load config
-    config_path = os.path.join(os.path.dirname(__file__), "config.json")
+    config_path = settings_path()
     config = {}
     if os.path.exists(config_path):
         try:

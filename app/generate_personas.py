@@ -9,7 +9,7 @@ import tempfile
 from openai import OpenAI
 
 from tts import TTSEngine, sanitize_filename
-from utils import atomic_json_write as _atomic_json_write, apply_llm_thinking, loads_llm_json
+from utils import atomic_json_write as _atomic_json_write, apply_llm_thinking, config_path, loads_llm_json
 import languages
 import prompt_library
 
@@ -643,7 +643,7 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     script_path = os.path.join(root, "annotated_script.json")
     voice_config_path = os.path.join(root, "voice_config.json")
-    app_config_path = os.path.join(os.path.dirname(__file__), "config.json")
+    app_config_path = config_path()
 
     if not os.path.exists(script_path):
         print(f"Error: {script_path} not found. Generate script first.")

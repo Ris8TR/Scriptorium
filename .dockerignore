@@ -27,6 +27,7 @@ voice_config.json
 voices.json
 annotated_script.json
 chunks.json
+chunks.json.corrupt-*
 ENVIRONMENT
 .git
 .github

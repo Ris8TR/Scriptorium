@@ -4,7 +4,7 @@ import gc
 import json
 import shutil
 import logging
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +21,7 @@ import asyncio
 import tempfile
 import subprocess
 import aiofiles
-from utils import atomic_json_write, safe_extract_zip
+from utils import atomic_json_write, config_path, safe_child, safe_extract_zip
 from series import SeriesStore, SeriesError
 import script_progress
 import audio_chapters
@@ -44,7 +44,7 @@ app = FastAPI(title="Scriptorium (Alexandria)")
 # Paths
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR)
-CONFIG_PATH = os.environ.get("ALEXANDRIA_CONFIG_PATH") or os.path.join(BASE_DIR, "config.json")
+CONFIG_PATH = config_path()
 VOICE_CONFIG_PATH = os.path.join(ROOT_DIR, "voice_config.json")
 SCRIPT_PATH = os.path.join(ROOT_DIR, "annotated_script.json")
 AUDIOBOOK_PATH = os.path.join(ROOT_DIR, "cloned_audiobook.mp3")
@@ -110,17 +110,11 @@ app.mount("/dataset_builder", StaticFiles(directory=DATASET_BUILDER_DIR), name="
 project_manager = ProjectManager(ROOT_DIR)
 
 # Reset any chunks stuck in "generating" from a prior interrupted session
-_startup_chunks = project_manager.load_chunks()
-if _startup_chunks:
-    _reset_count = 0
-    for chunk in _startup_chunks:
-        if chunk.get("status") == "generating":
-            chunk["status"] = "pending"
-            _reset_count += 1
+if project_manager.load_chunks():
+    _reset_count = project_manager.reset_generating()
     if _reset_count:
-        project_manager.save_chunks(_startup_chunks)
         print(f"Startup: reset {_reset_count} stuck 'generating' chunk(s) to 'pending'")
-    del _startup_chunks, _reset_count
+    del _reset_count
 
 # CORS - configurable through CORS_ORIGINS, localhost only by default
 _cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "http://127.0.0.1:4200,http://localhost:4200").split(",") if o.strip()]
@@ -458,11 +452,51 @@ process_state = {
     "voice_assign": {"running": False, "logs": [], "cancel": False, "result": None, "error": None},
 }
 
+_jobs_lock = threading.Lock()
+_single_lines_running = set()  # one token per line being generated on its own
+
+
+def _start_job(task_name: str, job, busy_detail: str):
+    """Run job() in a thread as the only job of process_state[task_name].
+
+    "running" is set here, before answering the request, so that a second
+    request cannot start the same job; it is cleared however the job ends.
+    """
+    state = process_state[task_name]
+    with _jobs_lock:
+        if state["running"]:
+            raise HTTPException(status_code=400, detail=busy_detail)
+        state["running"] = True
+    state["logs"] = []
+    if "cancel" in state:
+        state["cancel"] = False
+
+    def run():
+        try:
+            job()
+        except Exception as e:
+            logger.exception(f"Job {task_name} failed")
+            state["logs"].append(f"Error: {e}")
+        finally:
+            state["running"] = False
+
+    try:
+        threading.Thread(target=run, daemon=True, name=f"job-{task_name}").start()
+    except RuntimeError:
+        state["running"] = False
+        raise
+
+
+def _refuse_while_generating_audio():
+    """Audio is stored by line number: no line may move while some are being generated."""
+    if process_state["audio"]["running"] or _single_lines_running:
+        raise HTTPException(status_code=409,
+                            detail="Wait for the audio generation to finish, or stop it.")
+
+
 def run_process(command: List[str], task_name: str):
     """Run a subprocess and stream its output into process_state logs."""
     state = process_state[task_name]
-    state["running"] = True
-    state["logs"] = []
 
     logger.info(f"Starting task {task_name}: {' '.join(command)}")
 
@@ -481,8 +515,6 @@ def run_process(command: List[str], task_name: str):
         state["logs"].append(f"Error: {str(e)}")
     finally:
         state["process"] = None
-        state["running"] = False
-
 
 
 def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_prefix: str = "", max_logs: int = 5000) -> int:
@@ -499,8 +531,12 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # On Windows a pipe would use the ANSI code page: printing a name like
+        # "Łukasz" would stop the script
+        encoding="utf-8",
+        errors="replace",
         cwd=cwd,
-        env=os.environ.copy(),
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
 
     if "process" in state:
@@ -537,6 +573,14 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
     reader.join()
     process.wait()
     return process.returncode
+
+
+def _child(root: str, name: str) -> str:
+    """Path of a file or folder named by a request, which must be directly inside root."""
+    try:
+        return safe_child(root, name)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid name.")
 
 
 # Endpoints
@@ -615,6 +659,9 @@ async def get_default_prompts(language: Optional[str] = None):
 async def save_config(config: AppConfig):
     os.makedirs(os.path.dirname(CONFIG_PATH) or ".", exist_ok=True)
     data = config.model_dump()
+    # The program started for Chatterbox is chosen only by editing config.json:
+    # a request must not be able to pick an executable (the saved value is kept below)
+    data["tts"].pop("chatterbox_python", None)
     # Sections the page did not send keep their saved values
     if os.path.exists(CONFIG_PATH):
         try:
@@ -684,7 +731,7 @@ def _current_chapters():
 @app.post("/api/upload")
 async def upload_file(file: UploadFile = File(...)):
     _refuse_while_series_open()
-    file_path = os.path.join(UPLOADS_DIR, file.filename)
+    file_path = _child(UPLOADS_DIR, file.filename)
     async with aiofiles.open(file_path, 'wb') as out_file:
         content = await file.read()
         await out_file.write(content)
@@ -749,7 +796,7 @@ class GenerateScriptRequest(BaseModel):
     chapters: Optional[List[int]] = None
 
 @app.post("/api/generate_script")
-async def generate_script(background_tasks: BackgroundTasks, request: GenerateScriptRequest = GenerateScriptRequest()):
+async def generate_script(request: GenerateScriptRequest = GenerateScriptRequest()):
     _refuse_while_series_open()
     if process_state["script"]["running"]:
         raise HTTPException(status_code=400, detail="Script generation already running")
@@ -765,8 +812,7 @@ async def generate_script(background_tasks: BackgroundTasks, request: GenerateSc
         cmd = [sys.executable, "-u", "generate_script.py", "--resume"]
         if request.chunks:
             cmd += ["--chunks", ",".join(str(i) for i in sorted(set(request.chunks)))]
-        process_state["script"]["cancel"] = False
-        background_tasks.add_task(run_process, cmd, "script")
+        _start_job("script", lambda: run_process(cmd, "script"), "Script generation already running")
         return {"status": "started", "resume": True}
 
     # Get input file from state.json
@@ -810,8 +856,7 @@ async def generate_script(background_tasks: BackgroundTasks, request: GenerateSc
             "--speaker-name", request.speaker_name or "Narratore",
             "--instruct", request.instruct or "Neutral narration.",
         ]
-    process_state["script"]["cancel"] = False
-    background_tasks.add_task(run_process, cmd, "script")
+    _start_job("script", lambda: run_process(cmd, "script"), "Script generation already running")
     return {"status": "started"}
 
 
@@ -918,7 +963,7 @@ async def apply_script_progress():
     return {"status": "ok", "entries": len(entries), "counts": counts, "missing_chunks": missing}
 
 @app.post("/api/review_script")
-async def review_script(background_tasks: BackgroundTasks):
+async def review_script():
     _refuse_while_series_open()
     if not os.path.exists(SCRIPT_PATH):
         raise HTTPException(status_code=400, detail="No annotated script found. Generate a script first.")
@@ -926,11 +971,12 @@ async def review_script(background_tasks: BackgroundTasks):
     if process_state["review"]["running"]:
         raise HTTPException(status_code=400, detail="Script review already running")
 
-    background_tasks.add_task(run_process, [sys.executable, "-u", "review_script.py"], "review")
+    _start_job("review", lambda: run_process([sys.executable, "-u", "review_script.py"], "review"),
+               "Script review already running")
     return {"status": "started"}
 
 @app.post("/api/review_script_contextual")
-async def review_script_contextual(request: ContextualReviewRequest, background_tasks: BackgroundTasks):
+async def review_script_contextual(request: ContextualReviewRequest):
     _refuse_while_series_open()
     if not os.path.exists(SCRIPT_PATH):
         raise HTTPException(status_code=400, detail="No annotated script found. Generate a script first.")
@@ -956,11 +1002,8 @@ async def review_script_contextual(request: ContextualReviewRequest, background_
             review_batch_size = 25
 
     estimated_calls = ceil(total_entries / review_batch_size) if total_entries else 0
-    background_tasks.add_task(
-        run_process,
-        [sys.executable, "-u", "review_script.py", "--context-window", str(window_size)],
-        "review"
-    )
+    command = [sys.executable, "-u", "review_script.py", "--context-window", str(window_size)]
+    _start_job("review", lambda: run_process(command, "review"), "Script review already running")
     return {
         "status": "started",
         "mode": "contextual",
@@ -1029,7 +1072,7 @@ async def get_voices():
 
 
 @app.post("/api/generate_personas")
-async def generate_personas(background_tasks: BackgroundTasks, request: GeneratePersonasRequest = GeneratePersonasRequest()):
+async def generate_personas(request: GeneratePersonasRequest = GeneratePersonasRequest()):
     """Generate LLM-derived voice persona descriptions and VoiceDesign previews.
 
     This runs `app/generate_personas.py` which:
@@ -1041,8 +1084,6 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     if process_state["persona"]["running"]:
         raise HTTPException(status_code=400, detail="Persona generation already running")
 
-    process_state["persona"]["cancel"] = False
-
     # Unload TTS engine to free GPU for the subprocess
     if project_manager.engine is not None:
         logger.info("Unloading TTS engine for persona generation...")
@@ -1053,7 +1094,7 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     if request.advanced:
         batch_size = max(1, min(int(request.batch_size or 40), 200))
         command.extend(["--advanced", "--batch-size", str(batch_size)])
-    background_tasks.add_task(run_process, command, "persona")
+    _start_job("persona", lambda: run_process(command, "persona"), "Persona generation already running")
     return {"status": "started", "advanced": request.advanced}
 
 
@@ -1163,6 +1204,7 @@ class ChunkRestoreRequest(BaseModel):
 @app.post("/api/chunks/restore")
 async def restore_chunk(request: ChunkRestoreRequest):
     """Re-insert a previously deleted chunk at a specific index."""
+    _refuse_while_generating_audio()
     chunks = project_manager.restore_chunk(request.at_index, request.chunk)
     if chunks is None:
         raise HTTPException(status_code=400, detail="Failed to restore chunk")
@@ -1181,6 +1223,7 @@ async def update_chunk(index: int, update: ChunkUpdate):
 @app.post("/api/chunks/{index}/insert")
 async def insert_chunk(index: int):
     """Insert an empty chunk after the given index."""
+    _refuse_while_generating_audio()
     chunks = project_manager.insert_chunk(index)
     if chunks is None:
         raise HTTPException(status_code=404, detail="Invalid chunk index")
@@ -1189,6 +1232,7 @@ async def insert_chunk(index: int):
 @app.delete("/api/chunks/{index}")
 async def delete_chunk(index: int):
     """Delete a chunk at the given index."""
+    _refuse_while_generating_audio()
     result = project_manager.delete_chunk(index)
     if result is None:
         raise HTTPException(status_code=400, detail="Cannot delete chunk (invalid index or last remaining chunk)")
@@ -1196,7 +1240,7 @@ async def delete_chunk(index: int):
     return {"status": "ok", "deleted": deleted, "total": len(chunks)}
 
 @app.post("/api/chunks/{index}/generate")
-async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks):
+async def generate_chunk_endpoint(index: int):
     _refuse_while_series_open()
     chunks = project_manager.load_chunks()
     if not (0 <= index < len(chunks)):
@@ -1204,10 +1248,20 @@ async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks)
     if not chunks[index].get("text", "").strip():
         raise HTTPException(status_code=400, detail="Cannot generate audio for an empty line")
 
-    def task():
-        project_manager.generate_chunk_audio(index)
+    token = object()
 
-    background_tasks.add_task(task)
+    def task():
+        try:
+            project_manager.generate_chunk_audio(index)
+        finally:
+            _single_lines_running.discard(token)
+
+    _single_lines_running.add(token)
+    try:
+        threading.Thread(target=task, daemon=True, name=f"line-{index}").start()
+    except RuntimeError:
+        _single_lines_running.discard(token)
+        raise
     return {"status": "started"}
 
 _MERGE_PHASES = {
@@ -1265,14 +1319,13 @@ def _make_merge_progress(state):
 
 
 @app.post("/api/merge")
-async def merge_audio_endpoint(background_tasks: BackgroundTasks):
+async def merge_audio_endpoint():
     _refuse_while_series_open()
-    # Reuse audio process state for merge if possible, or just background it
-    # For simplicity, we just background it and frontend will assume it works
-    # Or we can link it to process_state["audio"]
+    # The merge shares the state of the audio generation and unloads the TTS
+    # models at the end: the two never run together
+    _refuse_while_generating_audio()
 
     def task():
-        process_state["audio"]["running"] = True
         process_state["audio"]["logs"] = ["Starting merge..."]
         process_state["audio"]["progress"] = None
         t0 = time.time()
@@ -1295,9 +1348,8 @@ async def merge_audio_endpoint(background_tasks: BackgroundTasks):
                 except Exception as e:
                     process_state["audio"]["logs"].append(f"Model unload warning: {e}")
             process_state["audio"]["progress"] = None
-            process_state["audio"]["running"] = False
 
-    background_tasks.add_task(task)
+    _start_job("audio", task, "Audio generation already running")
     return {"status": "started"}
 
 @app.post("/api/unload")
@@ -1310,13 +1362,12 @@ async def unload_models_endpoint():
     return {"status": "ok", "unloaded": unloaded}
 
 @app.post("/api/export_audacity")
-async def export_audacity_endpoint(background_tasks: BackgroundTasks):
+async def export_audacity_endpoint():
     _refuse_while_series_open()
     if process_state["audacity_export"]["running"]:
         raise HTTPException(status_code=400, detail="Audacity export already running")
 
     def task():
-        process_state["audacity_export"]["running"] = True
         process_state["audacity_export"]["logs"] = ["Starting Audacity export..."]
         try:
             success, msg = project_manager.export_audacity()
@@ -1326,10 +1377,8 @@ async def export_audacity_endpoint(background_tasks: BackgroundTasks):
                 process_state["audacity_export"]["logs"].append(f"Export failed: {msg}")
         except Exception as e:
             process_state["audacity_export"]["logs"].append(f"Export error: {e}")
-        finally:
-            process_state["audacity_export"]["running"] = False
 
-    background_tasks.add_task(task)
+    _start_job("audacity_export", task, "Audacity export already running")
     return {"status": "started"}
 
 @app.get("/api/export_audacity")
@@ -1348,13 +1397,12 @@ class M4bExportRequest(BaseModel):
     description: str = ""
 
 @app.post("/api/merge_m4b")
-async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: BackgroundTasks):
+async def merge_m4b_endpoint(request: M4bExportRequest):
     _refuse_while_series_open()
     if process_state["m4b_export"]["running"]:
         raise HTTPException(status_code=400, detail="M4B export already running")
 
     def task():
-        process_state["m4b_export"]["running"] = True
         process_state["m4b_export"]["logs"] = ["Starting M4B export..."]
         process_state["m4b_export"]["progress"] = None
         try:
@@ -1377,9 +1425,8 @@ async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: Backgr
             process_state["m4b_export"]["logs"].append(f"Export error: {e}")
         finally:
             process_state["m4b_export"]["progress"] = None
-            process_state["m4b_export"]["running"] = False
 
-    background_tasks.add_task(task)
+    _start_job("m4b_export", task, "M4B export already running")
     return {"status": "started"}
 
 @app.get("/api/audiobook_m4b")
@@ -1408,7 +1455,7 @@ async def delete_m4b_cover():
     return {"status": "removed"}
 
 @app.post("/api/generate_batch")
-async def generate_batch_endpoint(request: BatchGenerateRequest, background_tasks: BackgroundTasks):
+async def generate_batch_endpoint(request: BatchGenerateRequest):
     """Generate multiple chunks in parallel using configured worker count."""
     _refuse_while_series_open()
     if process_state["audio"]["running"]:
@@ -1437,8 +1484,6 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
         return process_state["audio"]["cancel"]
 
     def task():
-        process_state["audio"]["running"] = True
-        process_state["audio"]["cancel"] = False
         process_state["audio"]["logs"] = [
             f"Starting parallel generation of {total} chunks with {workers} workers..."
         ]
@@ -1459,15 +1504,12 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
         except Exception as e:
             logger.error(f"Batch generation error: {e}")
             process_state["audio"]["logs"].append(f"Batch generation error: {e}")
-        finally:
-            process_state["audio"]["running"] = False
-            process_state["audio"]["cancel"] = False
 
-    background_tasks.add_task(task)
+    _start_job("audio", task, "Audio generation already running")
     return {"status": "started", "workers": workers, "total_chunks": total}
 
 @app.post("/api/generate_batch_fast")
-async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background_tasks: BackgroundTasks):
+async def generate_batch_fast_endpoint(request: BatchGenerateRequest):
     """Generate multiple chunks using batch TTS API with single seed. Faster but less flexible.
     Requires custom Qwen3-TTS with /generate_batch endpoint."""
     _refuse_while_series_open()
@@ -1503,8 +1545,6 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
         return process_state["audio"]["cancel"]
 
     def task():
-        process_state["audio"]["running"] = True
-        process_state["audio"]["cancel"] = False
         process_state["audio"]["logs"] = [
             f"Starting batch generation of {total} chunks (batch_size={batch_size}, seed={batch_seed})..."
         ]
@@ -1527,11 +1567,8 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
         except Exception as e:
             logger.error(f"Batch generation error: {e}")
             process_state["audio"]["logs"].append(f"Batch generation error: {e}")
-        finally:
-            process_state["audio"]["running"] = False
-            process_state["audio"]["cancel"] = False
 
-    background_tasks.add_task(task)
+    _start_job("audio", task, "Audio generation already running")
     return {"status": "started", "batch_seed": batch_seed, "batch_size": batch_size, "total_chunks": total}
 
 @app.post("/api/cancel_audio")
@@ -1543,14 +1580,8 @@ async def cancel_audio():
         return {"status": "cancelling"}
     
     reset_count = 0
-    chunks = project_manager.load_chunks()
-    if chunks:
-        for chunk in chunks:
-            if chunk.get("status") == "generating":
-                chunk["status"] = "pending"
-                reset_count += 1
-        if reset_count:
-            project_manager.save_chunks(chunks)
+    if not _single_lines_running and project_manager.load_chunks():
+        reset_count = project_manager.reset_generating()
     return {"status": "not_running", "reset_chunks": reset_count}
 
 ## ── Saved Scripts ──────────────────────────────────────────────
@@ -1628,7 +1659,7 @@ async def load_script(request: ScriptLoadRequest):
     if process_state["audio"]["running"]:
         raise HTTPException(status_code=409, detail="Cannot load a script while audio generation is running.")
 
-    src = os.path.join(SCRIPTS_DIR, f"{request.name}.json")
+    src = _child(SCRIPTS_DIR, f"{request.name}.json")
     if not os.path.exists(src):
         raise HTTPException(status_code=404, detail=f"Saved script '{request.name}' not found.")
 
@@ -1652,7 +1683,7 @@ async def load_script(request: ScriptLoadRequest):
 @app.delete("/api/scripts/{name}")
 async def delete_script(name: str):
     """Delete a saved script."""
-    filepath = os.path.join(SCRIPTS_DIR, f"{name}.json")
+    filepath = _child(SCRIPTS_DIR, f"{name}.json")
     if not os.path.exists(filepath):
         raise HTTPException(status_code=404, detail=f"Saved script '{name}' not found.")
 
@@ -1853,7 +1884,7 @@ async def voice_design_preview(request: VoiceDesignPreviewRequest):
 async def voice_design_save(request: VoiceDesignSaveRequest):
     """Save a preview voice as a permanent designed voice."""
     previews_dir = os.path.join(DESIGNED_VOICES_DIR, "previews")
-    preview_path = os.path.join(previews_dir, request.preview_file)
+    preview_path = _child(previews_dir, request.preview_file)
 
     if not os.path.exists(preview_path):
         raise HTTPException(status_code=404, detail="Preview file not found")
@@ -2399,7 +2430,7 @@ async def lora_upload_dataset(file: UploadFile = File(...)):
             os.remove(tmp_path)
 
 @app.post("/api/lora/generate_dataset")
-async def lora_generate_dataset(request: LoraGenerateDatasetRequest, background_tasks: BackgroundTasks):
+async def lora_generate_dataset(request: LoraGenerateDatasetRequest):
     """Generate a LoRA training dataset using Voice Designer.
 
     Generates multiple audio samples with the same voice description,
@@ -2434,7 +2465,6 @@ async def lora_generate_dataset(request: LoraGenerateDatasetRequest, background_
     root_description = request.description.strip()
 
     def task():
-        process_state["dataset_gen"]["running"] = True
         process_state["dataset_gen"]["logs"] = [
             f"Generating {total} samples with VoiceDesign..."
         ]
@@ -2502,10 +2532,8 @@ async def lora_generate_dataset(request: LoraGenerateDatasetRequest, background_
             # Clean up partial dataset on failure
             if os.path.exists(dataset_dir):
                 shutil.rmtree(dataset_dir)
-        finally:
-            process_state["dataset_gen"]["running"] = False
 
-    background_tasks.add_task(task)
+    _start_job("dataset_gen", task, "Dataset generation already running")
     return {"status": "started", "dataset_id": safe_name, "total": total}
 
 @app.get("/api/lora/datasets")
@@ -2532,7 +2560,7 @@ async def lora_list_datasets():
 @app.delete("/api/lora/datasets/{dataset_id}")
 async def lora_delete_dataset(dataset_id: str):
     """Delete an uploaded dataset."""
-    dataset_dir = os.path.join(LORA_DATASETS_DIR, dataset_id)
+    dataset_dir = _child(LORA_DATASETS_DIR, dataset_id)
     if not os.path.isdir(dataset_dir):
         raise HTTPException(status_code=404, detail="Dataset not found")
 
@@ -2541,13 +2569,13 @@ async def lora_delete_dataset(dataset_id: str):
     return {"status": "deleted", "dataset_id": dataset_id}
 
 @app.post("/api/lora/train")
-async def lora_start_training(request: LoraTrainingRequest, background_tasks: BackgroundTasks):
+async def lora_start_training(request: LoraTrainingRequest):
     """Start LoRA training as a subprocess."""
     if process_state["lora_training"]["running"]:
         raise HTTPException(status_code=400, detail="LoRA training already running")
 
     # Validate dataset exists
-    dataset_dir = os.path.join(LORA_DATASETS_DIR, request.dataset_id)
+    dataset_dir = _child(LORA_DATASETS_DIR, request.dataset_id)
     if not os.path.isdir(dataset_dir):
         raise HTTPException(status_code=400, detail=f"Dataset '{request.dataset_id}' not found")
 
@@ -2606,7 +2634,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
             except Exception as e:
                 logger.error(f"Failed to update LoRA manifest: {e}")
 
-    background_tasks.add_task(on_training_complete)
+    _start_job("lora_training", on_training_complete, "LoRA training already running")
     return {"status": "started", "adapter_id": adapter_id}
 
 @app.get("/api/lora/models")
@@ -2795,7 +2823,7 @@ async def lora_preview(adapter_id: str):
 
 def _load_builder_state(name):
     """Load project state from dataset builder working directory."""
-    state_path = os.path.join(DATASET_BUILDER_DIR, name, "state.json")
+    state_path = os.path.join(_child(DATASET_BUILDER_DIR, name), "state.json")
     if os.path.exists(state_path):
         try:
             with open(state_path, "r", encoding="utf-8") as f:
@@ -2811,7 +2839,7 @@ def _load_builder_state(name):
 
 def _save_builder_state(name, state):
     """Save per-sample state to dataset builder working directory."""
-    work_dir = os.path.join(DATASET_BUILDER_DIR, name)
+    work_dir = _child(DATASET_BUILDER_DIR, name)
     os.makedirs(work_dir, exist_ok=True)
     with open(os.path.join(work_dir, "state.json"), "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, ensure_ascii=False)
@@ -2892,11 +2920,11 @@ async def dataset_builder_update_rows(request: DatasetBuilderUpdateRowsRequest):
 @app.post("/api/dataset_builder/generate_sample")
 async def dataset_builder_generate_sample(request: DatasetSampleGenRequest):
     """Generate a single dataset sample using VoiceDesign."""
+    work_dir = _child(DATASET_BUILDER_DIR, request.dataset_name)
     engine = project_manager.get_engine()
     if not engine:
         raise HTTPException(status_code=500, detail="Failed to initialize TTS engine")
 
-    work_dir = os.path.join(DATASET_BUILDER_DIR, request.dataset_name)
     os.makedirs(work_dir, exist_ok=True)
 
     try:
@@ -2977,14 +3005,9 @@ async def dataset_builder_generate_batch(request: DatasetBatchGenRequest):
     per_seeds = request.seeds
 
     def task():
-        process_state["dataset_builder"]["running"] = True
-        process_state["dataset_builder"]["logs"] = []
-        process_state["dataset_builder"]["cancel"] = False
-
         engine = project_manager.get_engine()
         if not engine:
             process_state["dataset_builder"]["logs"].append("[ERROR] Failed to initialize TTS engine")
-            process_state["dataset_builder"]["running"] = False
             return
 
         state = _load_builder_state(safe_name)
@@ -3049,9 +3072,8 @@ async def dataset_builder_generate_batch(request: DatasetBatchGenRequest):
         process_state["dataset_builder"]["logs"].append(
             f"[DONE] Generated {completed}/{total} samples"
         )
-        process_state["dataset_builder"]["running"] = False
 
-    threading.Thread(target=task, daemon=True).start()
+    _start_job("dataset_builder", task, "Dataset generation already running")
     return {"status": "started", "dataset_name": safe_name, "total": total}
 
 @app.post("/api/dataset_builder/cancel")
@@ -3154,7 +3176,7 @@ async def dataset_builder_save(request: DatasetSaveRequest):
 @app.delete("/api/dataset_builder/{name}")
 async def dataset_builder_delete(name: str):
     """Discard a dataset builder working project."""
-    work_dir = os.path.join(DATASET_BUILDER_DIR, name)
+    work_dir = _child(DATASET_BUILDER_DIR, name)
     if not os.path.exists(work_dir):
         raise HTTPException(status_code=404, detail="Dataset builder project not found")
     shutil.rmtree(work_dir, ignore_errors=True)
@@ -3176,7 +3198,6 @@ async def feature_availability():
 
 @app.post("/api/preparer/start")
 async def preparer_start(
-    background_tasks: BackgroundTasks,
     config_json: str = Form(...),
     audio_file: UploadFile = File(...),
 ):
@@ -3198,23 +3219,21 @@ async def preparer_start(
     if not has_space:
         raise HTTPException(status_code=400, detail=f"Insufficient disk space ({free_gb} GB free, 2 GB required).")
 
-    audio_path = os.path.join(UPLOADS_DIR, config.audio_filename)
+    audio_path = _child(UPLOADS_DIR, config.audio_filename)
+    output_path = _child(PREPARER_OUTPUT_DIR, config.output_filename)
     async with aiofiles.open(audio_path, "wb") as f:
         while chunk := await audio_file.read(1024 * 1024):
             await f.write(chunk)
 
     def _run():
         state = process_state["preparer"]
-        state["running"] = True
-        state["logs"] = []
-        state["cancel"] = False
         state["status"] = "running"
         state["output_file"] = None
         state["process"] = None
 
         cmd = [sys.executable, "-u", PREPARER_SCRIPT_PATH,
                "--audio", audio_path,
-               "--output", os.path.join(PREPARER_OUTPUT_DIR, config.output_filename),
+               "--output", output_path,
                "--lang", config.lang,
                "--min-confidence", str(config.min_confidence),
                "--min-snr", str(config.min_snr)]
@@ -3232,10 +3251,9 @@ async def preparer_start(
             state["status"] = "failed"
             state["logs"].append(f"Preparer failed (exit code {rc}).")
 
-        state["running"] = False
         state["process"] = None
 
-    background_tasks.add_task(_run)
+    _start_job("preparer", _run, "Preparer is already running.")
     return {"status": "started"}
 
 
@@ -3285,7 +3303,7 @@ async def preparer_download(filename: str):
 
 
 @app.post("/api/preparer/batch/start")
-async def preparer_batch_start(request: BatchPreparerRequest, background_tasks: BackgroundTasks):
+async def preparer_batch_start(request: BatchPreparerRequest):
     """Process multiple audio files sequentially through the preparer script."""
     if not os.path.exists(PREPARER_SCRIPT_PATH):
         raise HTTPException(
@@ -3299,10 +3317,12 @@ async def preparer_batch_start(request: BatchPreparerRequest, background_tasks: 
     if not has_space:
         raise HTTPException(status_code=400, detail=f"Insufficient disk space ({free_gb} GB free, 5 GB recommended).")
 
+    # Every name is checked before starting: (audio path, output path) of each task
+    paths = [(_child(UPLOADS_DIR, t.audio_filename), _child(PREPARER_OUTPUT_DIR, t.output_filename))
+             for t in request.tasks]
+
     def _run():
         state = process_state["batch_preparer"]
-        state["running"] = True
-        state["cancel"] = False
         state["logs"] = [f"Starting batch of {len(request.tasks)} tasks..."]
         state["tasks"] = [{"audio": t.audio_filename, "status": "pending"} for t in request.tasks]
         state["current_task_idx"] = -1
@@ -3315,7 +3335,7 @@ async def preparer_batch_start(request: BatchPreparerRequest, background_tasks: 
             state["current_task_idx"] = i
             state["tasks"][i]["status"] = "running"
 
-            audio_path = os.path.join(UPLOADS_DIR, task.audio_filename)
+            audio_path, output_path = paths[i]
             if not os.path.exists(audio_path):
                 state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — audio not found: {task.audio_filename}")
                 state["tasks"][i]["status"] = "failed"
@@ -3325,7 +3345,7 @@ async def preparer_batch_start(request: BatchPreparerRequest, background_tasks: 
 
             cmd = [sys.executable, "-u", PREPARER_SCRIPT_PATH,
                    "--audio", audio_path,
-                   "--output", os.path.join(PREPARER_OUTPUT_DIR, task.output_filename),
+                   "--output", output_path,
                    "--lang", request.lang,
                    "--min-confidence", str(request.min_confidence),
                    "--min-snr", str(request.min_snr)]
@@ -3342,10 +3362,9 @@ async def preparer_batch_start(request: BatchPreparerRequest, background_tasks: 
                 state["tasks"][i]["status"] = "failed"
                 state["logs"].append(f"[{i+1}] Failed (exit {rc}): {task.audio_filename}")
 
-        state["running"] = False
         state["logs"].append("Batch processing finished.")
 
-    background_tasks.add_task(_run)
+    _start_job("batch_preparer", _run, "Batch preparer is already running.")
     return {"status": "started", "task_count": len(request.tasks)}
 
 
@@ -3357,6 +3376,11 @@ async def preparer_batch_cancel():
 
 if __name__ == "__main__":
     import uvicorn
+    # The server prints names and lines of the book too: a console or a pipe that
+    # cannot show a character must not make the generation fail
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(errors="backslashreplace")
     host = os.environ.get("ALEXANDRIA_HOST", "127.0.0.1")
     port = int(os.environ.get("ALEXANDRIA_PORT", "4200"))
     uvicorn.run(app, host=host, port=port, access_log=False)

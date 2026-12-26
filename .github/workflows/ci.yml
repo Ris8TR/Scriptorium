@@ -19,7 +19,7 @@ jobs:
           - { os: ubuntu-latest, python: "3.12" }
           - { os: ubuntu-latest, python: "3.14" }
           - { os: windows-latest, python: "3.14" }
-    # No GPU, PyTorch or LLM needed: these checks only use the standard library and pip.
+    # No GPU, PyTorch or LLM needed: the tests only use the web and audio libraries.
     steps:
       - uses: actions/checkout@v4
 
@@ -34,7 +34,13 @@ jobs:
       - name: Syntax check of every Python source
         run: python -m compileall -q app tests install
 
-      - name: Unit tests (standard library only)
+      - name: Install the libraries used by the tests (without the AI ones)
+        shell: bash
+        run: |
+          grep -vE '^(transformers|peft|librosa|gradio_client|anthropic)==' app/requirements.txt > test-requirements.txt
+          python -m pip install -r test-requirements.txt httpx
+
+      - name: Unit tests
         run: python -m unittest discover -s tests -v
 
       - name: Resolve the unified requirements (dry run)

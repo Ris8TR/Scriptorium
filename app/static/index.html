@@ -2665,10 +2665,10 @@
                                             <select class="form-select designed-voice-select" onchange="onDesignedVoiceSelect(this)">
                                                 <option value="">-- Select a voice or enter the path --</option>
                                                 ${(window._cloneVoicesCache || []).length ? `<optgroup label="Uploaded voices">
-                                                    ${(window._cloneVoicesCache || []).map(v => `<option value="clone:${v.id}" ${config.ref_audio && config.ref_audio.includes(v.filename) ? 'selected' : ''}>${v.name}</option>`).join('')}
+                                                    ${(window._cloneVoicesCache || []).map(v => `<option value="clone:${escapeHtml(v.id)}" ${config.ref_audio && config.ref_audio.includes(v.filename) ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}
                                                 </optgroup>` : ''}
                                                 ${(window._designedVoicesCache || []).length ? `<optgroup label="Designed voices">
-                                                    ${(window._designedVoicesCache || []).map(v => `<option value="design:${v.id}" ${config.ref_audio && config.ref_audio.includes(v.filename) ? 'selected' : ''}>${v.name}</option>`).join('')}
+                                                    ${(window._designedVoicesCache || []).map(v => `<option value="design:${escapeHtml(v.id)}" ${config.ref_audio && config.ref_audio.includes(v.filename) ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}
                                                 </optgroup>` : ''}
                                                 <option value="__manual__" ${config.ref_audio && !(window._cloneVoicesCache || []).some(v => config.ref_audio.includes(v.filename)) && !(window._designedVoicesCache || []).some(v => config.ref_audio.includes(v.filename)) && config.ref_audio ? 'selected' : ''}>Custom path...</option>
                                             </select>
@@ -2678,9 +2678,9 @@
                                             <input type="file" class="clone-voice-file-input" accept=".wav,.mp3,.flac,.ogg" style="display:none" onchange="handleCloneVoiceUpload(this)">
                                         </div>
                                     </div>
-                                    <input type="text" class="form-control ref-text mb-2" placeholder="Reference text (exact transcript of the audio)" value="${config.ref_text || ''}">
+                                    <input type="text" class="form-control ref-text mb-2" placeholder="Reference text (exact transcript of the audio)" value="${escapeHtml(config.ref_text || '')}">
                                     <div class="input-group">
-                                        <input type="text" class="form-control ref-audio" placeholder="Audio file path" value="${config.ref_audio || ''}" ${config.ref_audio && ((window._cloneVoicesCache || []).some(v => config.ref_audio.includes(v.filename)) || (window._designedVoicesCache || []).some(v => config.ref_audio.includes(v.filename))) ? 'readonly' : ''}>
+                                        <input type="text" class="form-control ref-audio" placeholder="Audio file path" value="${escapeHtml(config.ref_audio || '')}" ${config.ref_audio && ((window._cloneVoicesCache || []).some(v => config.ref_audio.includes(v.filename)) || (window._designedVoicesCache || []).some(v => config.ref_audio.includes(v.filename))) ? 'readonly' : ''}>
                                         <button class="btn btn-sm btn-outline-secondary clone-play-btn" onclick="playCloneVoice(this)" title="Play the reference audio" style="display:${config.ref_audio ? 'inline-block' : 'none'}"><i class="fas fa-play"></i></button>
                                         <button class="btn btn-sm btn-outline-danger clone-delete-btn" onclick="deleteCloneVoice(this)" title="Delete the uploaded voice" style="display:${config.ref_audio && (window._cloneVoicesCache || []).some(v => config.ref_audio.includes(v.filename)) ? 'inline-block' : 'none'}"><i class="fas fa-trash"></i></button>
                                     </div>
@@ -2692,18 +2692,18 @@
                                         <div class="col-md-6">
                                             <select class="form-select lora-adapter-select">
                                                 <option value="">-- Select trained adapter --</option>
-                                                ${(window._loraModelsCache || []).map(m => `<option value="${m.id}" ${config.adapter_id === m.id ? 'selected' : ''}>${m.name}</option>`).join('')}
+                                                ${(window._loraModelsCache || []).map(m => `<option value="${escapeHtml(m.id)}" ${config.adapter_id === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}
                                             </select>
                                         </div>
                                         <div class="col-md-6">
-                                            <input type="text" class="form-control lora-character-style" placeholder="Character style, in English (e.g. refined aristocratic tone, deep raspy voice)" value="${voiceType === 'lora' ? (config.character_style || '') : ''}">
+                                            <input type="text" class="form-control lora-character-style" placeholder="Character style, in English (e.g. refined aristocratic tone, deep raspy voice)" value="${escapeHtml(voiceType === 'lora' ? (config.character_style || '') : '')}">
                                         </div>
                                     </div>
                                 </div>
 
                                 <!-- Voice Design Options -->
                                 <div class="design-opts" style="display: ${voiceType === 'design' ? 'block' : 'none'}">
-                                    <input type="text" class="form-control design-description mb-1" placeholder="Base voice description, in English (e.g. Young strong soldier)" value="${config.description || ''}">
+                                    <input type="text" class="form-control design-description mb-1" placeholder="Base voice description, in English (e.g. Young strong soldier)" value="${escapeHtml(config.description || '')}">
                                     <span class="text-muted small">The voice direction of each line is added to this description as tone and emotion direction</span>
                                     <div class="mt-2">
                                         <button type="button" class="btn btn-sm btn-outline-primary" onclick="openVoiceDesignEditor(this)">
@@ -3482,7 +3482,7 @@
                                           chunk.status === 'error' ? 'danger' : 'secondary';
 
                         const audioPlayer = chunk.audio_path ?
-                            `<audio class="chunk-audio" data-id="${chunk.id}" controls src="/${chunk.audio_path}?t=${Date.now()}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>` :
+                            `<audio class="chunk-audio" data-id="${chunk.id}" controls src="/${escapeHtml(chunk.audio_path)}?t=${Date.now()}" style="width: 200px; height: 30px;" onplay="stopOthers(${chunk.id})"></audio>` :
                             '<span class="text-muted small">No audio</span>';
 
                         const actionArea = chunk.status === 'generating' ?
@@ -4180,8 +4180,8 @@
                                 <small class="text-muted ms-2">${date}</small>
                             </div>
                             <div>
-                                <button class="btn btn-sm btn-outline-success me-1" onclick='loadScript(${JSON.stringify(s.name)})'><i class="fas fa-upload me-1"></i>Upload</button>
-                                <button class="btn btn-sm btn-outline-danger" onclick='deleteScript(${JSON.stringify(s.name)})'><i class="fas fa-trash"></i></button>
+                                <button class="btn btn-sm btn-outline-success me-1" onclick='loadScript(${escapeHtml(JSON.stringify(s.name))})'><i class="fas fa-upload me-1"></i>Upload</button>
+                                <button class="btn btn-sm btn-outline-danger" onclick='deleteScript(${escapeHtml(JSON.stringify(s.name))})'><i class="fas fa-trash"></i></button>
                             </div>
                         </div>`;
                 }).join('');
@@ -4329,7 +4329,7 @@
                         <div class="btn-group btn-group-sm">
                             <button class="btn btn-outline-secondary" title="Move up" ${i === 0 ? 'disabled' : ''} onclick="seriesMoveBook(${i}, -1)"><i class="fas fa-arrow-up"></i></button>
                             <button class="btn btn-outline-secondary" title="Move down" ${i === books.length - 1 ? 'disabled' : ''} onclick="seriesMoveBook(${i}, 1)"><i class="fas fa-arrow-down"></i></button>
-                            <button class="btn btn-outline-success" title="Load this book with the voices of the series" ${missing || isOpen ? 'disabled' : ''} onclick='seriesLoadBook(${JSON.stringify(b)})'><i class="fas fa-upload me-1"></i>${escapeHtml(t('Load'))}</button>
+                            <button class="btn btn-outline-success" title="Load this book with the voices of the series" ${missing || isOpen ? 'disabled' : ''} onclick='seriesLoadBook(${escapeHtml(JSON.stringify(b))})'><i class="fas fa-upload me-1"></i>${escapeHtml(t('Load'))}</button>
                             <button class="btn btn-outline-danger" title="Remove from the series (the saved script is kept)" onclick="seriesRemoveBook(${i})"><i class="fas fa-xmark"></i></button>
                         </div>
                     </div>`;
@@ -4543,9 +4543,9 @@
                                     <td><strong>${escapeHtml(v.name)}</strong></td>
                                     <td class="text-muted" style="max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(v.description)}</td>
                                     <td>
-                                        <button class="btn btn-sm btn-outline-primary me-1" onclick='playDesignedVoice(${JSON.stringify(v.filename)})' title="Play"><i class="fas fa-play"></i></button>
-                                        <button class="btn btn-sm btn-outline-secondary me-1" onclick='openDesignedVoiceForEdit(${JSON.stringify(v.id)})' title="Edit"><i class="fas fa-edit"></i></button>
-                                        <button class="btn btn-sm btn-outline-danger" onclick='deleteDesignedVoice(${JSON.stringify(v.id)})' title="Delete"><i class="fas fa-trash"></i></button>
+                                        <button class="btn btn-sm btn-outline-primary me-1" onclick='playDesignedVoice(${escapeHtml(JSON.stringify(v.filename))})' title="Play"><i class="fas fa-play"></i></button>
+                                        <button class="btn btn-sm btn-outline-secondary me-1" onclick='openDesignedVoiceForEdit(${escapeHtml(JSON.stringify(v.id))})' title="Edit"><i class="fas fa-edit"></i></button>
+                                        <button class="btn btn-sm btn-outline-danger" onclick='deleteDesignedVoice(${escapeHtml(JSON.stringify(v.id))})' title="Delete"><i class="fas fa-trash"></i></button>
                                     </td>
                                 </tr>
                             `).join('')}
@@ -4882,7 +4882,7 @@
                 listEl.innerHTML = datasets.map(d => `
                     <div class="d-flex justify-content-between align-items-center py-1">
                         <span><strong>${escapeHtml(d.dataset_id)}</strong> <small class="text-muted">(${d.sample_count} samples)</small></span>
-                        <button class="btn btn-sm btn-outline-danger" onclick='deleteLoraDataset(${JSON.stringify(d.dataset_id)})'><i class="fas fa-trash"></i></button>
+                        <button class="btn btn-sm btn-outline-danger" onclick='deleteLoraDataset(${escapeHtml(JSON.stringify(d.dataset_id))})'><i class="fas fa-trash"></i></button>
                     </div>
                 `).join('');
             } catch (e) {
@@ -5059,11 +5059,11 @@
                                     <td>${m.sample_count || '--'}</td>
                                     <td>
                                         ${m.builtin && m.downloaded === false ? `
-                                            <button class="btn btn-sm btn-outline-warning" id="lora-dl-btn-${escapeHtml(m.id)}" onclick='downloadBuiltinAdapter(${JSON.stringify(m.id)})' title="Download from HuggingFace"><i class="fas fa-download me-1"></i>Download</button>
+                                            <button class="btn btn-sm btn-outline-warning" id="lora-dl-btn-${escapeHtml(m.id)}" onclick='downloadBuiltinAdapter(${escapeHtml(JSON.stringify(m.id))})' title="Download from HuggingFace"><i class="fas fa-download me-1"></i>Download</button>
                                         ` : `
-                                            <button class="btn btn-sm ${m.preview_audio_url ? 'btn-outline-success' : 'btn-outline-secondary'} me-1" id="lora-preview-btn-${escapeHtml(m.id)}" onclick='playLoraPreview(${JSON.stringify(m.id)})' title="${m.preview_audio_url ? 'Play preview' : 'Generate and play the preview (the first time may take a moment)'}"><i class="fas fa-volume-up"></i></button>
-                                            <button class="btn btn-sm btn-outline-primary me-1" onclick='testLoraModel(${JSON.stringify(m.id)})' title="Generate a test sentence with a text of your choice"><i class="fas fa-flask me-1"></i>Test</button>
-                                            ${m.builtin ? '' : `<button class="btn btn-sm btn-outline-danger" onclick='deleteLoraModel(${JSON.stringify(m.id)})' title="Delete"><i class="fas fa-trash"></i></button>`}
+                                            <button class="btn btn-sm ${m.preview_audio_url ? 'btn-outline-success' : 'btn-outline-secondary'} me-1" id="lora-preview-btn-${escapeHtml(m.id)}" onclick='playLoraPreview(${escapeHtml(JSON.stringify(m.id))})' title="${m.preview_audio_url ? 'Play preview' : 'Generate and play the preview (the first time may take a moment)'}"><i class="fas fa-volume-up"></i></button>
+                                            <button class="btn btn-sm btn-outline-primary me-1" onclick='testLoraModel(${escapeHtml(JSON.stringify(m.id))})' title="Generate a test sentence with a text of your choice"><i class="fas fa-flask me-1"></i>Test</button>
+                                            ${m.builtin ? '' : `<button class="btn btn-sm btn-outline-danger" onclick='deleteLoraModel(${escapeHtml(JSON.stringify(m.id))})' title="Delete"><i class="fas fa-trash"></i></button>`}
                                         `}
                                     </td>
                                 </tr>
@@ -5130,9 +5130,9 @@
 
                 statusEl.innerHTML = '';
                 const audioDiv = document.getElementById('lora-test-audio');
-                audioDiv.innerHTML = `<audio controls autoplay src="${result.audio_url}?t=${Date.now()}"></audio>`;
+                audioDiv.innerHTML = `<audio controls autoplay src="${escapeHtml(result.audio_url)}?t=${Date.now()}"></audio>`;
             } catch (e) {
-                statusEl.innerHTML = `<span class="text-danger">Failed: ${e.message}</span>`;
+                statusEl.innerHTML = `<span class="text-danger">Failed: ${escapeHtml(e.message)}</span>`;
             }
         };
 
@@ -5182,7 +5182,7 @@
                 const projects = await API.get('/api/dataset_builder/list');
                 const select = document.getElementById('dsb-project-select');
                 select.innerHTML = '<option value="">-- Select project --</option>' +
-                    projects.map(p => `<option value="${p.name}">${p.name} (${p.done_count}/${p.sample_count})</option>`).join('');
+                    projects.map(p => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} (${p.done_count}/${p.sample_count})</option>`).join('');
                 if (selectName) {
                     select.value = selectName;
                     dsbOnProjectChange();
@@ -5325,14 +5325,14 @@
 
             let audioHtml = '';
             if (row.status === 'done' && row.audio_url) {
-                audioHtml = `<audio controls src="${row.audio_url}" style="width:180px;height:28px;" onplay="dsbStopOthers(${i})"></audio>`;
+                audioHtml = `<audio controls src="${escapeHtml(row.audio_url)}" style="width:180px;height:28px;" onplay="dsbStopOthers(${i})"></audio>`;
             }
 
-            return `<tr data-dsb-idx="${i}" data-dsb-status="${row.status || 'pending'}" data-dsb-audio="${row.audio_url || ''}" class="${row.status === 'generating' ? 'table-info' : ''}">
+            return `<tr data-dsb-idx="${i}" data-dsb-status="${row.status || 'pending'}" data-dsb-audio="${escapeHtml(row.audio_url || '')}" class="${row.status === 'generating' ? 'table-info' : ''}">
                 <td class="text-center align-middle">${i + 1}</td>
-                <td><input type="text" class="form-control form-control-sm" value="${(row.emotion || '').replace(/"/g, '&quot;')}" onchange="dsbUpdateRow(${i}, 'emotion', this.value)" placeholder="in English, e.g. Savagely sarcastic"></td>
-                <td><textarea class="form-control form-control-sm" rows="2" onchange="dsbUpdateRow(${i}, 'text', this.value)" placeholder="Sample text...">${(row.text || '').replace(/</g, '&lt;')}</textarea></td>
-                <td><input type="number" class="form-control form-control-sm" value="${row.seed ?? ''}" onchange="dsbUpdateRow(${i}, 'seed', this.value)" placeholder="-" style="width:65px;" min="-1"></td>
+                <td><input type="text" class="form-control form-control-sm" value="${escapeHtml(row.emotion || '')}" onchange="dsbUpdateRow(${i}, 'emotion', this.value)" placeholder="in English, e.g. Savagely sarcastic"></td>
+                <td><textarea class="form-control form-control-sm" rows="2" onchange="dsbUpdateRow(${i}, 'text', this.value)" placeholder="Sample text...">${escapeHtml(row.text || '')}</textarea></td>
+                <td><input type="number" class="form-control form-control-sm" value="${escapeHtml(row.seed ?? '')}" onchange="dsbUpdateRow(${i}, 'seed', this.value)" placeholder="-" style="width:65px;" min="-1"></td>
                 <td class="text-center align-middle"><span class="badge bg-${statusColor}">${statusLabel}</span></td>
                 <td class="align-middle">
                     <div class="d-flex align-items-center gap-1">
@@ -5410,7 +5410,7 @@
             const doneSamples = dsbRows.map((r, i) => ({ index: i, row: r })).filter(x => x.row.status === 'done');
             select.innerHTML = doneSamples.length === 0
                 ? '<option value="0">No completed samples yet</option>'
-                : doneSamples.map(x => `<option value="${x.index}">${x.index + 1}. ${(x.row.emotion || 'neutral').substring(0, 30)} - "${(x.row.text || '').substring(0, 40)}..."</option>`).join('');
+                : doneSamples.map(x => `<option value="${x.index}">${x.index + 1}. ${escapeHtml((x.row.emotion || 'neutral').substring(0, 30))} - "${escapeHtml((x.row.text || '').substring(0, 40))}..."</option>`).join('');
         }
 
         // Single sample generation
@@ -5762,7 +5762,7 @@
                 const file = files[i];
                 const row = document.createElement('tr');
                 row.innerHTML = `
-                    <td class="text-truncate" style="max-width:350px;">${file.name}</td>
+                    <td class="text-truncate" style="max-width:350px;">${escapeHtml(file.name)}</td>
                     <td id="prep-batch-status-${i}"><span class="badge bg-secondary">Waiting</span></td>
                 `;
                 tbody.appendChild(row);

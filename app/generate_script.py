@@ -9,7 +9,7 @@ from openai import OpenAI
 import languages
 import prompt_library
 import script_progress as sp
-from utils import apply_llm_thinking, loads_llm_json, reasoning_text, msg, msg_text
+from utils import apply_llm_thinking, config_path as settings_path, loads_llm_json, reasoning_text, msg, msg_text
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PROGRESS_PATH = sp.progress_path(ROOT_DIR)
@@ -502,7 +502,7 @@ def run_single_speaker(book_content, speaker_name, instruct):
 
 
 def _load_config():
-    config_path = os.path.join(os.path.dirname(__file__), "config.json")
+    config_path = settings_path()
     if not os.path.exists(config_path):
         print("Warning: config.json not found, using default settings.")
         return {}

@@ -117,6 +117,27 @@ def msg_text(m):
     return "" if m is None else str(m)
 
 
+def config_path():
+    """The settings file: ALEXANDRIA_CONFIG_PATH (Docker keeps it on a volume) or app/config.json."""
+    return os.environ.get("ALEXANDRIA_CONFIG_PATH") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "config.json")
+
+
+def safe_child(root, name):
+    """Path of the entry ``name`` directly inside ``root``; ValueError if it would be elsewhere.
+
+    ``name`` comes from a request: separators, drive letters, "." and ".." are
+    refused, and so are the names Windows rewrites (".. ", "...", "NUL").
+    """
+    if not name or not name.strip(" .") or any(c in name for c in "/\\\0") or (os.name == "nt" and ":" in name):
+        raise ValueError(f"Invalid name: {name!r}")
+    root = os.path.abspath(root)
+    path = os.path.abspath(os.path.join(root, name))
+    if os.path.dirname(path) != root:
+        raise ValueError(f"Invalid name: {name!r}")
+    return path
+
+
 def safe_extract_zip(zf, dest_dir):
     """Extract a zipfile.ZipFile into dest_dir, refusing entries that would land outside it.
 
