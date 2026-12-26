@@ -63,37 +63,37 @@ function escapeHtml(str) {
 }
 
 // --- Navigation ---
-document.querySelectorAll('.nav-link').forEach(link => {
-    link.addEventListener('click', (e) => {
+document.querySelectorAll('.nav-link[data-tab]').forEach(link => {
+    link.addEventListener('click', () => {
         // Remove active class from all links
-        document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
+        document.querySelectorAll('.nav-link[data-tab]').forEach(l => l.classList.remove('active'));
         // Add active to clicked
-        e.target.classList.add('active');
+        link.classList.add('active');
 
         // Hide all tabs
         document.querySelectorAll('.tab-content').forEach(t => t.style.display = 'none');
         // Show target tab
-        const targetId = e.target.dataset.tab + '-tab';
+        const targetId = link.dataset.tab + '-tab';
         document.getElementById(targetId).style.display = 'block';
 
         // Trigger tab specific loads
-        if (e.target.dataset.tab === 'editor') {
+        if (link.dataset.tab === 'editor') {
             loadChunks();
-        } else if (e.target.dataset.tab === 'script') {
+        } else if (link.dataset.tab === 'script') {
             refreshScriptProgress();
             refreshReviewProgress();
-        } else if (e.target.dataset.tab === 'audio') {
+        } else if (link.dataset.tab === 'audio') {
             loadAudioChapters();
-        } else if (e.target.dataset.tab === 'voices') {
+        } else if (link.dataset.tab === 'voices') {
             loadVoices();
-        } else if (e.target.dataset.tab === 'series') {
+        } else if (link.dataset.tab === 'series') {
             loadSeriesTab();
-        } else if (e.target.dataset.tab === 'designer') {
+        } else if (link.dataset.tab === 'designer') {
             loadDesignedVoices();
-        } else if (e.target.dataset.tab === 'training') {
+        } else if (link.dataset.tab === 'training') {
             loadLoraDatasets();
             loadLoraModels();
-        } else if (e.target.dataset.tab === 'dataset-builder') {
+        } else if (link.dataset.tab === 'dataset-builder') {
             dsbLoadProjects(dsbCurrentProject);
         }
     });

@@ -122,6 +122,10 @@ class PageFilesTest(unittest.TestCase):
         self.assertIn("chunksOnPage(visible).map(chunk =>", page)
         self.assertNotRegex(page, r'<audio class="chunk-audio"(?![^>`]*preload="none")')
 
+    def test_only_tabs_change_the_page(self):
+        """The theme button looks like a tab: a click on it emptied the page."""
+        self.assertNotIn("querySelectorAll('.nav-link')", page_sources())
+
     def test_buttons_call_functions_that_exist(self):
         page = page_sources()
         called = set(re.findall(r"""\bon[a-z]+="(?:event\.\w+\(\);\s*)?([A-Za-z_]\w*)\(""", page))
@@ -267,6 +271,41 @@ class AppTest(unittest.TestCase):
         with mock.patch.object(sys.modules["project"], "atomic_json_write") as write:
             self.assertIsNone(self.pm.update_chunk(99, {"text": "a"}))
         write.assert_not_called()
+
+    # ── System status ────────────────────────────────────────────────────
+
+    def system_stats(self, free=12 * 2 ** 30, smi="37, 61, 6144\n"):
+        cuda = mock.Mock()
+        cuda.is_available.return_value = True
+        cuda.memory_allocated.return_value = cuda.memory_reserved.return_value = 0
+        cuda.get_device_properties.return_value = mock.Mock(total_memory=16 * 2 ** 30, uuid="abc")
+        cuda.get_device_properties.return_value.name = "RTX"
+        cuda.mem_get_info.return_value = (free, 16 * 2 ** 30)
+        if free is None:
+            cuda.mem_get_info.side_effect = RuntimeError("not supported")
+        run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=smi))
+        if smi is None:
+            run.side_effect = FileNotFoundError("nvidia-smi")
+        setup = sys.modules["routes_setup"]
+        with mock.patch.dict(sys.modules, torch=mock.Mock(cuda=cuda)), \
+                mock.patch.object(setup.subprocess, "run", run):
+            return self.http.get("/api/system/stats").json()
+
+    def test_status_counts_the_memory_used_by_every_program(self):
+        stats = self.system_stats()
+        # from the driver: on Windows PyTorch does not see the memory of the other programs
+        self.assertEqual(stats["gpu"]["used_gb"], 6)
+        self.assertEqual(stats["gpu"]["total_gb"], 16)
+        self.assertEqual(stats["gpu"]["used_percent"], 37.5)
+        self.assertEqual((stats["gpu"]["utilization_percent"], stats["gpu"]["temperature_c"]), (37, 61))
+        self.assertGreater(stats["disk"]["total_gb"], stats["disk"]["free_gb"])
+
+    def test_status_without_the_driver_tools(self):
+        self.assertEqual(self.system_stats(smi=None)["gpu"]["used_gb"], 4)
+        gpu = self.system_stats(free=None, smi=None)["gpu"]
+        self.assertEqual((gpu["used_gb"], gpu["total_gb"]), (0, 16))
+        self.assertIsNone(gpu["utilization_percent"])
+        self.assertIsNone(self.system_stats(smi="[N/A], [N/A], [N/A]\n")["gpu"]["temperature_c"])
 
     # ── Names in requests ────────────────────────────────────────────────
 

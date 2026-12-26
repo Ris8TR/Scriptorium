@@ -765,5 +765,11 @@
  "Next lines": "Lignes suivantes",
  "Previous chapter": "Chapitre précédent",
  "Next chapter": "Chapitre suivant",
- "(continued)": "(suite)"
+ "(continued)": "(suite)",
+ "Disk": "Disque",
+ "{free} GB free": "{free} Go libres",
+ "Free disk space: {free} of {total} GB": "Espace disque libre : {free} sur {total} Go",
+ "Graphics memory in use: {used} of {total} GB": "Mémoire vidéo utilisée : {used} sur {total} Go",
+ "Load: {percent}%": "Charge : {percent} %",
+ "Temperature: {degrees} °C": "Température : {degrees} °C"
 };

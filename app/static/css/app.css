@@ -43,10 +43,41 @@ body { background-color: var(--bs-tertiary-bg); }
 .nav-link.nav-pipeline { color: rgba(125, 227, 161, 0.7); }
 .nav-link.nav-pipeline:hover { color: #7de3a1; }
 .nav-link.nav-pipeline.active { color: #fff; background-color: #198754; border-radius: 4px; }
-/* Advanced tabs - blue */
-.nav-link.nav-advanced { color: rgba(130, 177, 255, 0.7); }
-.nav-link.nav-advanced:hover { color: #82b1ff; }
-.nav-link.nav-advanced.active { color: #fff; background-color: #0d6efd; border-radius: 4px; }
+/* Tools: one group, icons only where the names do not fit */
+.navbar-inner { display: flex; flex-wrap: inherit; align-items: center; justify-content: space-between; width: 100%; }
+.navbar .nav-link { white-space: nowrap; }
+.nav-tools { gap: 2px; padding: 3px; border-radius: 10px; background-color: rgba(255, 255, 255, 0.06); }
+.nav-link.nav-advanced { display: flex; align-items: center; gap: 0.45rem; border-radius: 7px; color: rgba(255, 255, 255, 0.65); font-size: 0.9rem; }
+.nav-link.nav-advanced:hover { color: #fff; background-color: rgba(255, 255, 255, 0.08); }
+.nav-link.nav-advanced.active { color: #fff; background-color: #0d6efd; }
+.nav-advanced i { width: 1.1rem; text-align: center; color: #82b1ff; }
+.nav-advanced.active i { color: inherit; }
+/* System status: memory of the graphics card and disk */
+.sys-status { display: flex; gap: 1rem; padding: 0.5rem 0; }
+.sys-meter { width: 118px; color: #dee2e6; font-size: 0.75rem; line-height: 1.2; cursor: default; }
+.sys-meter-text { display: flex; justify-content: space-between; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sys-meter-name { color: #9aa4ae; }
+.sys-meter-track { height: 4px; margin-top: 5px; overflow: hidden; border-radius: 2px; background-color: rgba(255, 255, 255, 0.15); }
+.sys-meter-bar { width: 0; height: 100%; border-radius: 2px; background-color: #7de3a1; transition: width 0.4s ease; }
+#sys-disk .sys-meter-bar { background-color: #82b1ff; }
+#sys-disk.is-warning .sys-meter-bar, #sys-gpu.is-warning .sys-meter-bar { background-color: #ffc107; }
+#sys-disk.is-danger .sys-meter-bar, #sys-gpu.is-danger .sys-meter-bar { background-color: #ff6b6b; }
+.sys-meter.is-danger { color: #ff8787; }
+@media (min-width: 1200px) {
+    .sys-status { padding: 0; margin-left: 1.25rem; }
+}
+@media (min-width: 1200px) and (max-width: 1919.98px) {
+    .navbar-inner { max-width: 97%; }
+}
+@media (max-width: 575.98px) {
+    .navbar-brand small { display: none; }
+}
+@media (min-width: 1200px) and (max-width: 1699.98px) {
+    .nav-tool-label { display: none; }
+}
+@media (min-width: 1200px) and (max-width: 1399.98px) {
+    .navbar-brand small, #sys-disk { display: none; }
+}
 /* Dark theme: Bootstrap 5.3 handles most components; these fix what it leaves light */
 [data-bs-theme="dark"] .card { box-shadow: 0 2px 6px rgba(0,0,0,0.45); }
 [data-bs-theme="dark"] .navbar { border-bottom: 1px solid var(--bs-border-color); }

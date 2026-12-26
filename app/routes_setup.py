@@ -1,5 +1,6 @@
 """Page, settings and system status."""
 import os
+import re
 import json
 import shutil
 from typing import List, Optional
@@ -18,6 +19,20 @@ router = APIRouter()
 
 # --- System Helpers ---
 
+def _nvidia_load(card):
+    """(load in percent, temperature in °C, memory used in MiB) of a card from nvidia-smi; None where unknown."""
+    try:
+        uuid = str(card.uuid)
+        result = subprocess.run(
+            ["nvidia-smi", f"--id={uuid if uuid.startswith('GPU-') else 'GPU-' + uuid}",
+             "--query-gpu=utilization.gpu,temperature.gpu,memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=2)
+        values = [v.strip() for v in result.stdout.strip().split(",")] if result.returncode == 0 else []
+        load, temperature, used = (round(float(v)) if re.fullmatch(r"\d+(\.\d+)?", v) else None for v in values)
+        return load, temperature, used
+    except Exception:  # AMD card, or no driver tools
+        return None, None, None
+
 def get_gpu_stats():
     """Get current GPU memory and utilization stats."""
     try:
@@ -30,15 +45,31 @@ def get_gpu_stats():
 
     stats = {}
     try:
-        # Memory stats (works for both NVIDIA and AMD ROCm)
-        allocated = torch.cuda.memory_allocated() / 1e9  # GB
-        reserved = torch.cuda.memory_reserved() / 1e9    # GB
-        total = torch.cuda.get_device_properties(0).total_memory / 1e9  # GB
+        gb = 1024 ** 3
+        card = torch.cuda.get_device_properties(0)
+        allocated = torch.cuda.memory_allocated() / gb
+        reserved = torch.cuda.memory_reserved() / gb
+        total = card.total_memory / gb
+        # Memory of the whole card: the LLM, the desktop and games use it too.
+        # The driver knows it; on Windows PyTorch leaves the other programs out.
+        load, temperature, used = _nvidia_load(card)
+        if used is not None:
+            used /= 1024
+        else:
+            try:
+                free, all_memory = torch.cuda.mem_get_info(0)
+                used = (all_memory - free) / gb
+            except Exception:
+                used = reserved
 
+        stats['name'] = str(card.name)
         stats['allocated_gb'] = allocated
         stats['reserved_gb'] = reserved
+        stats['used_gb'] = used
         stats['total_gb'] = total
         stats['allocated_percent'] = (allocated / total * 100) if total > 0 else 0
+        stats['used_percent'] = (used / total * 100) if total > 0 else 0
+        stats['utilization_percent'], stats['temperature_c'] = load, temperature
 
         # Try to get utilization via rocm-smi for AMD GPUs
         try:
@@ -60,7 +91,7 @@ def get_gpu_stats():
                             break
                     break
         except Exception:
-            stats['utilization_percent'] = None
+            pass
 
     except Exception as e:
         logger.debug(f"Could not get GPU stats: {e}")
@@ -78,7 +109,7 @@ def check_disk_space(path, required_gb):
         return True, 0
 
 @router.get("/api/system/stats")
-async def get_system_stats():
+def get_system_stats():  # not async: nvidia-smi must not stop the other requests
     """Return GPU and Disk statistics."""
     gpu = get_gpu_stats()
     # Check root dir for disk space
@@ -88,6 +119,7 @@ async def get_system_stats():
         "gpu": gpu,
         "disk": {
             "free_gb": round(free_gb, 2),
+            "total_gb": round(shutil.disk_usage(ROOT_DIR).total / (1024 ** 3), 2),
             "low_space": not has_space
         }
     }
