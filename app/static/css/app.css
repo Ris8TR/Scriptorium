@@ -122,3 +122,12 @@ body { background-color: var(--bs-tertiary-bg); }
 #chunks-table-body tr { scroll-margin-top: 50px; }
 @media (max-width: 900px) { #chunks-table-body tr { scroll-margin-top: 100px; } } /* the bar takes two lines */
 .chunk-chapter-row > td { background-color: var(--bs-secondary-bg); border-left: 4px solid #0d6efd; }
+/* Tour: the page goes dark except for the control being explained, which stays usable */
+.tour-light { position: fixed; z-index: 1060; pointer-events: none; border: 2px solid #0d6efd; border-radius: 8px; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.6); }
+.tour-light-off { inset: 50% auto auto 50%; width: 0 !important; height: 0 !important; border: 0; }
+.tour-box { position: fixed; z-index: 1061; width: min(400px, calc(100vw - 16px)); }
+.tour-demo { scroll-margin-top: 14px; }
+.tour-demo-cover { display: flex; align-items: center; justify-content: center; flex: none; width: 64px; height: 84px; border-radius: 6px; color: #fff; font-size: 1.6rem; background: linear-gradient(160deg, #16324f, #5b8fb9); }
+.tour-demo-line { display: flex; gap: 0.6rem; padding: 0.3rem 0.5rem; border-left: 3px solid transparent; }
+.tour-demo-line b { flex: none; width: 5.5rem; }
+.tour-demo-line.is-playing { border-left-color: #0d6efd; background-color: rgba(13, 110, 253, 0.12); }

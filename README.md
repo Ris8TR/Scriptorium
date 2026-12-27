@@ -347,6 +347,8 @@ For common issues and solutions, see [Troubleshooting](https://github.com/Finran
 
 The interface is split into a **4-step core pipeline** (green tabs, numbered; Setup is step 0, needed only the first time, and the app opens on Script) and **advanced tools** (blue tabs, unnumbered). You only need the core pipeline to produce an audiobook.
 
+New here? The first time, a **step-by-step tour** walks you through the real controls, from the settings to the finished audiobook. The question mark in the top bar opens it again.
+
 ### Core Pipeline
 
 **Step 0 — Setup**

@@ -67,3 +67,4 @@ loadDesignedVoices();
 dsbLoadProjects();
 updateSystemStats();
 setInterval(updateSystemStats, 5000);
+offerTour();

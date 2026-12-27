@@ -137,6 +137,44 @@ class PageFilesTest(unittest.TestCase):
         self.assertEqual(re.findall(r'class="nav-link[^"]* active" data-tab="([\w-]+)"', page), ["script"])
         self.assertEqual(re.findall(r'<div id="([\w-]+)-tab" class="tab-content">', page), ["script"])
 
+    def test_tour_points_at_things_that_exist_and_is_translated(self):
+        def read(*parts):
+            with open(os.path.join(APP, "static", *parts), encoding="utf-8") as f:
+                return f.read()
+        page, tour = read("index.html"), read("js", "tour.js")
+        steps = re.findall(r'\{ tab: "([\w-]*)", target: "([^"]*)",\s*title: "([^"]+)",\s*text: "([^"]+)" \}', tour)
+        self.assertEqual(len(steps), tour.count("title: \""))
+        self.assertGreater(len(steps), 8)
+        for tab, target, title, text in steps:
+            if tab:
+                self.assertIn(f'data-tab="{tab}"', page)
+                self.assertIn(f'id="{target}"', page.split(f'<div id="{tab}-tab"', 1)[1].split('class="tab-content"', 2)[1])
+            elif target:
+                self.assertIn(f'id="{target}"', page)
+            for language in ("it", "fr", "es", "de"):
+                catalog = read("locales", f"{language}.js")
+                for sentence in (title, text):
+                    self.assertIn(json.dumps(sentence) + ": ", catalog, language)
+
+    def test_tour_shows_an_invented_result_only_while_it_talks_about_it(self):
+        with open(os.path.join(APP, "static", "index.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertRegex(page, r'<div id="tour-demo" class="[^"]*\bd-none\b')
+        demo = page.split('<div id="tour-demo"', 1)[1].split("<!-- /tour-demo -->", 1)[0]
+        self.assertIn(">Example<", demo)
+        for real in ("href=", "/api/", "<audio"):
+            self.assertNotIn(real, demo)
+        with open(os.path.join(APP, "static", "js", "tour.js"), encoding="utf-8") as f:
+            tour = f.read()
+        self.assertIn('target: "tour-demo"', tour)
+        self.assertIn("showTourDemo(false)", tour.split("function endTour()", 1)[1])
+        texts = [x.strip() for x in re.findall(r">([^<>]*[A-Za-z]{3}[^<>]*)<", re.sub(r"<(\w+)[^>]*data-no-i18n.*?</\1>", "", demo))]
+        self.assertGreater(len(texts), 8)
+        for language in ("it", "fr", "es", "de"):
+            with open(os.path.join(APP, "static", "locales", f"{language}.js"), encoding="utf-8") as f:
+                catalog = f.read()
+            self.assertEqual([x for x in texts if json.dumps(x) + ": " not in catalog], [], language)
+
     def test_language_picker_shows_the_code_and_lists_the_names(self):
         page = page_sources()
         self.assertRegex(page, r'<button[^>]*id="lang-button"[^>]*data-bs-toggle="dropdown"')
