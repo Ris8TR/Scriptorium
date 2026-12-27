@@ -2,9 +2,12 @@ import os
 import re
 import json
 import threading
+import warnings
 import shutil
 import numpy as np
 import soundfile as sf
+# pydub is written with old escapes: Python prints four harmless warnings the first time
+warnings.filterwarnings("ignore", category=SyntaxWarning, module=r".*pydub")
 from pydub import AudioSegment
 from paths import DATA_DIR
 
