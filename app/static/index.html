@@ -31,11 +31,11 @@
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav nav-group nav-steps">
-                    <li class="nav-item"><a class="nav-link nav-pipeline active" data-tab="setup" title="Setup"><span class="nav-step" data-no-i18n>1</span><span class="nav-step-label">Setup</span></a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="script" title="Script"><span class="nav-step" data-no-i18n>2</span><span class="nav-step-label">Script</span></a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="voices" title="Voices"><span class="nav-step" data-no-i18n>3</span><span class="nav-step-label">Voices</span></a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="editor" title="Editor"><span class="nav-step" data-no-i18n>4</span><span class="nav-step-label">Editor</span></a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="audio" title="Result"><span class="nav-step" data-no-i18n>5</span><span class="nav-step-label">Result</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="setup" title="Setup"><span class="nav-step" data-no-i18n>0</span><span class="nav-step-label">Setup</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline active" data-tab="script" title="Script"><span class="nav-step" data-no-i18n>1</span><span class="nav-step-label">Script</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="voices" title="Voices"><span class="nav-step" data-no-i18n>2</span><span class="nav-step-label">Voices</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="editor" title="Editor"><span class="nav-step" data-no-i18n>3</span><span class="nav-step-label">Editor</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="audio" title="Result"><span class="nav-step" data-no-i18n>4</span><span class="nav-step-label">Result</span></a></li>
                 </ul>
                 <ul class="navbar-nav nav-group nav-tools">
                     <li class="nav-item"><a class="nav-link nav-advanced" data-tab="series" title="Book series"><i class="fas fa-layer-group"></i><span class="nav-tool-label">Book series</span></a></li>
@@ -52,8 +52,9 @@
                         <div id="sys-disk" class="sys-meter d-none"><span class="sys-meter-name">Disk</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
                         <div id="sys-temp" class="sys-meter d-none"><span class="sys-meter-name">Temp.</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
                     </li>
-                    <li class="nav-item ms-xl-3" data-no-i18n>
-                        <select id="lang-select" class="form-select form-select-sm bg-dark text-light border-secondary" style="width:auto;" aria-label="Language"></select>
+                    <li class="nav-item dropdown ms-xl-3" data-no-i18n>
+                        <button type="button" id="lang-button" class="btn btn-sm btn-outline-secondary text-light dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"></button>
+                        <ul id="lang-menu" class="dropdown-menu dropdown-menu-dark dropdown-menu-end"></ul>
                     </li>
                     <li class="nav-item ms-xl-1">
                         <button type="button" id="theme-toggle" class="btn btn-link nav-link theme-toggle px-2" onclick="toggleTheme()" title="Dark theme" aria-label="Dark theme">
@@ -81,10 +82,10 @@
         </div>
 
         <!-- Setup Tab -->
-        <div id="setup-tab" class="tab-content">
+        <div id="setup-tab" class="tab-content" style="display:none;">
             <div class="card">
                 <div class="card-header">
-                    <h4><span class="step-indicator step-active">1</span>Setup</h4>
+                    <h4><span class="step-indicator step-active">0</span>Setup</h4>
                 </div>
                 <div class="card-body">
                     <form id="config-form">
@@ -416,10 +417,10 @@
         </div>
 
         <!-- Script Tab -->
-        <div id="script-tab" class="tab-content" style="display:none;">
+        <div id="script-tab" class="tab-content">
             <div class="card">
                 <div class="card-header">
-                    <h4><span class="step-indicator step-active">2</span>Generate the script</h4>
+                    <h4><span class="step-indicator step-active">1</span>Generate the script</h4>
                 </div>
                 <div class="card-body">
                     <div class="mb-4">
@@ -581,7 +582,7 @@
         <div id="voices-tab" class="tab-content" style="display:none;">
             <div class="card mb-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <h4 class="m-0"><span class="step-indicator step-active">3</span>Voice configuration</h4>
+                    <h4 class="m-0"><span class="step-indicator step-active">2</span>Voice configuration</h4>
                     <span id="voice-save-status" class="text-muted small"></span>
                 </div>
                 <div class="card-body">
@@ -730,7 +731,7 @@
         <div id="designer-tab" class="tab-content" style="display:none;">
             <div class="card mb-3">
                 <div class="card-header">
-                    <h4><span class="step-indicator step-active">4</span>Voice Designer</h4>
+                    <h4><span class="step-indicator step-active"><i class="fas fa-wand-magic-sparkles"></i></span>Voice Designer</h4>
                 </div>
                 <div class="card-body">
                     <p>Create new voices from a written description. The generated voices can be saved and used as clone voices in the Voices tab. Write the description in English: the model follows it best.</p>
@@ -800,7 +801,7 @@
         <div id="training-tab" class="tab-content" style="display:none;">
             <div class="card mb-3">
                 <div class="card-header">
-                    <h4><span class="step-indicator step-active">5</span>LoRA training</h4>
+                    <h4><span class="step-indicator step-active"><i class="fas fa-graduation-cap"></i></span>LoRA training</h4>
                 </div>
                 <div class="card-body">
                     <p>Train LoRA adapters on the Base model to create custom voices. Upload a dataset (ZIP with WAV files + metadata.jsonl), set up the training and start it.</p>
@@ -986,7 +987,7 @@
         <div id="dataset-builder-tab" class="tab-content" style="display:none;">
             <div class="card">
                 <div class="card-header">
-                    <h4><span class="step-indicator step-active">6</span>Dataset builder</h4>
+                    <h4><span class="step-indicator step-active"><i class="fas fa-database"></i></span>Dataset builder</h4>
                     <p class="text-muted mb-0">Create datasets to train LoRA voices by generating, listening to and regenerating each sample.</p>
                 </div>
                 <div class="card-body">
@@ -1077,7 +1078,7 @@
         <div id="editor-tab" class="tab-content" style="display:none;">
             <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                     <h4 class="m-0"><span class="step-indicator step-active">4</span>Editor audio</h4>
+                     <h4 class="m-0"><span class="step-indicator step-active">3</span>Editor audio</h4>
                      <table class="mb-0" style="border-collapse:separate; border-spacing:8px 0;">
                         <tr>
                             <td class="text-center align-top" style="min-width:110px;"><button class="btn btn-primary btn-sm w-100" id="btn-play-seq" onclick="playSequence()"><i class="fas fa-play me-1"></i>Play in sequence</button></td>
@@ -1156,7 +1157,7 @@
         <div id="audio-tab" class="tab-content" style="display:none;">
             <div class="card">
                 <div class="card-header">
-                    <h4><span class="step-indicator step-active">5</span>Final result</h4>
+                    <h4><span class="step-indicator step-active">4</span>Final result</h4>
                 </div>
                 <div class="card-body">
                     <div id="audio-player-container" class="text-center" style="display:none;">

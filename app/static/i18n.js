@@ -217,13 +217,26 @@
 
     document.documentElement.setAttribute('lang', lang);
 
-    /** Language picker: <select> filled with the supported languages. */
-    function setupPicker(select) {
-        if (!select) return;
-        select.innerHTML = Object.entries(LANGUAGES)
-            .map(([code, l]) => `<option value="${code}"${code === lang ? ' selected' : ''}>${l.name}</option>`)
-            .join('');
-        select.addEventListener('change', () => setLanguage(select.value));
+    /** Language picker: the button shows the code (IT), the menu lists the names. */
+    function setupPicker(button, menu) {
+        button.textContent = lang.toUpperCase();
+        button.title = LANGUAGES[lang].name;
+        button.setAttribute('aria-label', `Language: ${LANGUAGES[lang].name}`);
+        for (const code of Object.keys(LANGUAGES)) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'dropdown-item';
+            item.lang = code;
+            item.textContent = LANGUAGES[code].name;
+            if (code === lang) {
+                item.classList.add('active');
+                item.setAttribute('aria-current', 'true');
+            }
+            item.addEventListener('click', () => { if (code !== lang) setLanguage(code); });
+            const row = document.createElement('li');
+            row.append(item);
+            menu.append(row);
+        }
     }
 
     function setLanguage(code) {

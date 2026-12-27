@@ -1,6 +1,6 @@
 // Shared by every tab: messages, navigation, calls to the server.
 
-I18N.setupPicker(document.getElementById('lang-select'));
+I18N.setupPicker(document.getElementById('lang-button'), document.getElementById('lang-menu'));
 
 // --- Toast & Confirm utilities ---
 // Display labels for the statuses returned by the server (translated by i18n.js)

@@ -107,7 +107,7 @@ Click a section to open it.
 - **Natural Pauses** - Configurable silence between speakers (default 500ms) and same-speaker segments (default 250ms)
 
 ### Web UI Editor
-- **Streamlined Interface** - 5-step core pipeline (Setup, Script, Voices, Editor, Result) plus advanced tools (Designer, Dataset, Training)
+- **Streamlined Interface** - 4-step core pipeline after the Setup (Script, Voices, Editor, Result) plus advanced tools (Designer, Dataset, Training)
 - **Chunk Editor** - Edit speaker, text, and instruct for any line
 - **Selective Regeneration** - Re-render individual chunks without regenerating everything
 - **Batch Processing** - Optimized batch rendering with sub-batching for efficient GPU utilization
@@ -343,13 +343,13 @@ For common issues and solutions, see [Troubleshooting](https://github.com/Finran
 
 <a id="quick-start"></a>
 <details>
-<summary><b>🧭 Quick start</b> — from a book to an audiobook in 5 steps</summary>
+<summary><b>🧭 Quick start</b> — from a book to an audiobook in 4 steps</summary>
 
-The interface is split into a **5-step core pipeline** (green tabs, numbered) and **advanced tools** (blue tabs, unnumbered). You only need the core pipeline to produce an audiobook.
+The interface is split into a **4-step core pipeline** (green tabs, numbered; Setup is step 0, needed only the first time, and the app opens on Script) and **advanced tools** (blue tabs, unnumbered). You only need the core pipeline to produce an audiobook.
 
 ### Core Pipeline
 
-**Step 1 — Setup**
+**Step 0 — Setup**
 Configure your LLM connection and TTS engine. At minimum you need:
 - **LLM Base URL**: `http://localhost:1234/v1` (LM Studio) or `http://localhost:11434/v1` (Ollama)
 - **LLM API Key**: Your API key (use `local` for local servers)
@@ -357,13 +357,13 @@ Configure your LLM connection and TTS engine. At minimum you need:
 - **TTS Mode**: `local` (built-in, recommended) — loads models directly, no external server needed
 - Click **Save Configuration** when done
 
-**Step 2 — Script**
+**Step 1 — Script**
 - Select your book file (.txt, .md, .epub, or .pdf) using the file picker — it uploads automatically
 - Click **Generate Annotated Script** — this sends the book to your LLM to split it into annotated chunks with speaker labels and voice directions
 - *(Optional)* Click **Review Script** if the generated script has issues — this runs a second LLM pass to fix speaker misattributions or formatting problems
 - You can save the script for later use with the Save feature below
 
-**Step 3 — Voices**
+**Step 2 — Voices**
 Each character detected in the script gets a voice card. For each speaker:
 - Choose a voice type: Custom Voice (easiest), Clone Voice, LoRA Voice, or Voice Design
 - For Custom Voice, pick from 9 presets (Ryan, Serena, Aiden, etc.) and optionally set a character style (e.g., "Heavy Scottish accent")
@@ -371,13 +371,13 @@ Each character detected in the script gets a voice card. For each speaker:
 - **Speaker Aliases** — Use the "Alias of" dropdown on any voice card to map a speaker to another character's voice (e.g., set "YOUNG ELENA" as alias of "ELENA"). Aliased speakers use the target's voice config during generation
 - Changes save automatically — see [Voice Types](https://github.com/Finrandojin/alexandria-audiobook/wiki/Voice-Types) for guidance on each type
 
-**Step 4 — Editor**
+**Step 3 — Editor**
 - Click **Render Pending** to generate audio for all chunks in batch
 - Listen to individual chunks or click **Play Sequence** to preview in order
 - Edit any chunk's text, speaker, or instruct inline and regenerate it individually
 - When satisfied, click **Merge All** to combine everything into the final audiobook
 
-**Step 5 — Result**
+**Step 4 — Result**
 - Listen to the finished audiobook in the browser
 - Download as MP3, or click **Export to Audacity** for per-speaker WAV tracks
 

@@ -126,6 +126,25 @@ class PageFilesTest(unittest.TestCase):
         """The theme button looks like a tab: a click on it emptied the page."""
         self.assertNotIn("querySelectorAll('.nav-link')", page_sources())
 
+    def test_setup_is_step_zero_and_the_app_opens_on_the_script(self):
+        with open(os.path.join(APP, "static", "index.html"), encoding="utf-8") as f:
+            page = f.read()
+        bar = re.findall(r'data-tab="([\w-]+)"[^>]*><span class="nav-step"[^>]*>(\d)<', page)
+        self.assertEqual(bar, [("setup", "0"), ("script", "1"), ("voices", "2"), ("editor", "3"), ("audio", "4")])
+        tabs = re.split(r'<div id="([\w-]+)-tab" class="tab-content"', page)
+        titles = {name: re.search(r'step-active">(\d)<', body) for name, body in zip(tabs[1::2], tabs[2::2])}
+        self.assertEqual({n: m.group(1) for n, m in titles.items() if m}, dict(bar))
+        self.assertEqual(re.findall(r'class="nav-link[^"]* active" data-tab="([\w-]+)"', page), ["script"])
+        self.assertEqual(re.findall(r'<div id="([\w-]+)-tab" class="tab-content">', page), ["script"])
+
+    def test_language_picker_shows_the_code_and_lists_the_names(self):
+        page = page_sources()
+        self.assertRegex(page, r'<button[^>]*id="lang-button"[^>]*data-bs-toggle="dropdown"')
+        with open(os.path.join(APP, "static", "i18n.js"), encoding="utf-8") as f:
+            picker = f.read().split("function setupPicker(", 1)[1].split("function ", 1)[0]
+        self.assertIn("button.textContent = lang.toUpperCase()", picker)
+        self.assertIn("item.textContent = LANGUAGES[code].name", picker)
+
     def test_audio_is_never_dropped_without_asking(self):
         """These requests replace the chunks of the open book: a confirmation comes before each."""
         page = page_sources()
