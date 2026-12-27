@@ -126,6 +126,18 @@ class PageFilesTest(unittest.TestCase):
         """The theme button looks like a tab: a click on it emptied the page."""
         self.assertNotIn("querySelectorAll('.nav-link')", page_sources())
 
+    def test_audio_is_never_dropped_without_asking(self):
+        """These requests replace the chunks of the open book: a confirmation comes before each."""
+        page = page_sources()
+        for request in ("/api/scripts/load", "/load_book`", "'/api/generate_script'", "'/api/review_script'",
+                        "'/api/review_script_contextual'", "/api/script_progress/apply"):
+            places = [m.start() for m in re.finditer(re.escape(request), page)]
+            self.assertTrue(places, request)
+            for place in places:
+                before = page[:place]
+                function = before[max(before.rfind("\nasync function "), before.rfind("addEventListener('click'")):]
+                self.assertIn("await confirmAudioLoss(", function, request)
+
     def test_buttons_call_functions_that_exist(self):
         page = page_sources()
         called = set(re.findall(r"""\bon[a-z]+="(?:event\.\w+\(\);\s*)?([A-Za-z_]\w*)\(""", page))
@@ -300,12 +312,52 @@ class AppTest(unittest.TestCase):
         self.assertEqual((stats["gpu"]["utilization_percent"], stats["gpu"]["temperature_c"]), (37, 61))
         self.assertGreater(stats["disk"]["total_gb"], stats["disk"]["free_gb"])
 
+    @unittest.skipUnless(importlib.util.find_spec("psutil"), "psutil not installed")
+    def test_status_has_processor_and_memory(self):
+        import psutil
+        memory = mock.Mock(total=64 * 2 ** 30, available=48 * 2 ** 30)
+        with mock.patch.object(psutil, "cpu_percent", return_value=12.6), \
+                mock.patch.object(psutil, "virtual_memory", return_value=memory):
+            stats = self.system_stats()
+        self.assertEqual(stats["cpu"], {"percent": 13})
+        self.assertEqual(stats["ram"], {"used_gb": 16, "total_gb": 64, "used_percent": 25})
+
+    def test_status_without_psutil(self):
+        with mock.patch.dict(sys.modules, psutil=None):
+            stats = self.system_stats()
+        self.assertEqual((stats["cpu"], stats["ram"]), (None, None))
+        self.assertEqual(stats["gpu"]["total_gb"], 16)
+
     def test_status_without_the_driver_tools(self):
         self.assertEqual(self.system_stats(smi=None)["gpu"]["used_gb"], 4)
         gpu = self.system_stats(free=None, smi=None)["gpu"]
         self.assertEqual((gpu["used_gb"], gpu["total_gb"]), (0, 16))
         self.assertIsNone(gpu["utilization_percent"])
         self.assertIsNone(self.system_stats(smi="[N/A], [N/A], [N/A]\n")["gpu"]["temperature_c"])
+
+    # ── Book series ──────────────────────────────────────────────────────
+
+    def test_series_knows_the_open_book_and_its_audio(self):
+        """Opening another book drops the audio of the open one: the page must be able to say so."""
+        for book in ("Uno", "Due"):
+            with open(self.path("scripts", f"{book}.json"), "w", encoding="utf-8") as f:
+                json.dump([{"speaker": "ANNA", "text": book}], f)
+            self.addCleanup(os.remove, self.path("scripts", f"{book}.json"))
+        sid = self.http.post("/api/series", json={"name": "Saga di prova"}).json()["id"]
+        self.addCleanup(self.http.delete, f"/api/series/{sid}")
+        self.http.post(f"/api/series/{sid}/books", json={"books": ["Uno", "Due"]})
+        self.assertEqual(self.http.post(f"/api/series/{sid}/load_book", json={"book": "Due"}).status_code, 200)
+        self.make_lines(["ANNA", "BOB"], 0.1)
+        self.assertEqual(self.http.get("/api/open_book").json(), {"name": "Due", "audio_lines": 2})
+        cast = self.http.get(f"/api/series/{sid}/cast").json()
+        self.assertEqual((cast["open_book"], cast["audio_lines"]), ("Due", 2))
+
+        self.assertEqual(self.http.post(f"/api/series/{sid}/open_cast", json={}).status_code, 200)
+        cast = self.http.get(f"/api/series/{sid}/cast").json()
+        self.assertEqual((cast["open_book"], cast["audio_lines"]), (None, 0))
+        self.http.post("/api/series/close_cast", json={})
+        cast = self.http.get(f"/api/series/{sid}/cast").json()
+        self.assertEqual((cast["open_book"], cast["audio_lines"]), ("Due", 2))
 
     # ── Names in requests ────────────────────────────────────────────────
 
@@ -551,6 +603,18 @@ class AppTest(unittest.TestCase):
                     self.assertAlmostEqual(float(found[1]["start_time"]), 3.0, delta=0.1)
 
     # ── Audacity export ──────────────────────────────────────────────────
+
+    def test_loaded_script_has_every_name_in_capitals(self):
+        for name, data in (
+                ("misto.json", [{"speaker": n, "text": "Ciao.", "instruct": "Calm."} for n in ("LENA", "Lena")]),
+                ("misto.voice_config.json", {"Lena": {"voice": "v"}})):
+            with open(self.path("scripts", name), "w", encoding="utf-8") as f:
+                f.write(json.dumps(data))
+            self.addCleanup(os.remove, self.path("scripts", name))
+        self.assertEqual(self.http.post("/api/scripts/load", json={"name": "misto"}).status_code, 200)
+        voices = self.http.get("/api/voices").json()
+        self.assertEqual([(v["name"], v["config"].get("voice")) for v in voices], [("LENA", "v")])
+        self.assertEqual(self.http.get("/api/open_book").json()["name"], "misto")
 
     def make_lines(self, speakers, seconds):
         """One line of WAV audio per speaker."""

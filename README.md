@@ -504,11 +504,13 @@ The folder is ignored by git: never publish recordings of real people without th
 ### Book Series Tab
 Groups the saved scripts of several books (one script per book, in reading order) and gives them **one cast of voices**, so a character sounds the same in every book of the series.
 
-1. Generate the script of each book and save it (Script tab → Saved scripts), or use **Add current script** in the series tab.
-2. Create the series and add the books. When a book is added, the voices it already has are taken for the characters the series does not have yet (the earlier books win).
-3. The **Cast of the series** table lists every character with its lines in each book and its voice; a switch shows only the characters still without a voice.
-4. **Edit the series voices** puts the scripts of all the books, one after the other, in the Voices tab, so Generate Personas, voice actors and automatic casting work on the cast of the whole series. The script that was open, its voices and the Editor chunks are set aside meanwhile, and a banner on every tab reminds you that the series is open. Script generation, review, audio rendering and loading other scripts are blocked until you close it.
-5. **Save to the series** stores the voices in `series/<name>.json` and copies them into the voice configuration of every book (`scripts/<book>.voice_config.json`); **Save and close** or **Close without saving** bring back the script that was open before. If that script is one of the books of the series, it gets the series voices too.
+The tab has three numbered steps, and the one to do now is highlighted:
+
+1. **Add the books** — each book is a script saved in the Script tab, in reading order; the script open now can be saved and added from here. The voices a book already has are taken for the characters the series does not have yet (the earlier books win).
+2. **Choose the voices** — the Voices tab opens with the characters of all the books together, so Generate Personas, voice actors and automatic casting work on the whole series. The script that was open, its voices and the Editor chunks are set aside meanwhile, and a banner on every tab reminds you that the series is open. **Save and close** stores the voices in `series/<name>.json`, copies them into every book (`scripts/<book>.voice_config.json`) and brings back the script that was open before; script generation, review, audio rendering and loading other scripts wait until then. *Characters and voices* lists every character with its lines in each book and its voice.
+3. **Create the audiobooks, one at a time** — open a book, generate its audio in the Editor and merge it, then go on to the next. The book open now is marked. Opening another one replaces the Editor chunks: if the open book has audio the page says how many lines would have to be generated again, so merge its audiobook first.
+
+Characters are matched by name: when a book calls one differently, set it as an alias in the Voices tab.
 
 Loading a book of a series — from the series tab or from Saved scripts — always gives it the voices of the series. Add the next book of the series later and only its new characters need a voice.
 
@@ -560,6 +562,10 @@ Fine-tune your audiobook before export:
 - **Batch render** - Process all pending chunks (see Render Modes below)
 - **Play sequence** - Preview audio playback in order
 - **Merge all** - Combine chunks into final audiobook
+
+**Character names** - Always in capitals: when the LLM writes the same character as "LENA" and "Lena", it is one character with one voice (the one given to the name in capitals). Scripts saved before are corrected when they are opened.
+
+**One book at a time** - The Editor keeps the audio of the open book only. Loading another script, generating a new one or reviewing it starts the Editor again: when the open book has audio, the page says how many lines would be lost and asks for a confirmation first. Merge the audiobook before going on.
 
 **Chapters** - When the book is an EPUB or a PDF with chapters, each chapter title appears between the lines, and a bar that stays at the top has a chapter menu with *Previous chapter* and *Next chapter*. Choose a chapter to see only its lines: *Play in sequence*, *Generate* and *Regenerate* then work on that chapter only. *Titles and progress* lists every chapter with the state of its audio and lets you change the titles used in the audiobook. The chapters are stored in `script_chapters.json` and saved together with a script in the library (`scripts/<name>.chapters.json`).
 
@@ -1236,6 +1242,7 @@ alexandria-audiobook/
 │   ├── script_progress.py     # Resumable script generation state (script_progress.json)
 │   ├── claude_backend.py      # Optional script generation through the Claude API
 │   ├── voice_assign.py        # Automatic casting of voice actors onto characters
+│   ├── speakers.py            # Character names always in capitals
 │   ├── series.py              # Book series: shared cast of voices across several scripts
 │   ├── fast_codepredictor.py  # Faster Qwen3-TTS code predictor loop
 │   ├── project.py             # Chunk management & batch generation

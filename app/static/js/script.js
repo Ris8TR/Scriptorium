@@ -130,6 +130,8 @@ document.getElementById('btn-gen-script').addEventListener('click', async () => 
         }
     }
 
+    if (!await confirmAudioLoss('Generate a new script? It takes the place of the script open now.', false)) return;
+
     try {
         await API.post('/api/generate_script', body);
         pollLogs('script', 'script-logs');
@@ -501,6 +503,7 @@ function spChunkDetailHtml(ch) {
 async function startScriptResume(chunks) {
     const body = { resume: true };
     if (chunks && chunks.length) body.chunks = chunks;
+    if (!await confirmAudioLoss('Continue the generation? When it ends the Editor starts again from the new script.', false)) return;
     try {
         await API.post('/api/generate_script', body);
         pollLogs('script', 'script-logs');
@@ -541,7 +544,7 @@ async function applyPartialScript() {
     const data = spState.data;
     if (!data) return;
     const c = data.counts;
-    if (!await showConfirm(`Use the partial script (${c.done + c.warning}/${c.total} chunks) as the working script? The missing parts will not be in the audiobook until you generate them. The audio editor will start again from this script.`)) return;
+    if (!await confirmAudioLoss(`Use the partial script (${c.done + c.warning}/${c.total} chunks) as the working script? The missing parts will not be in the audiobook until you generate them. The audio editor will start again from this script.`)) return;
     try {
         const res = await API.post('/api/script_progress/apply', {});
         const tbody = document.getElementById('chunks-table-body');
@@ -555,6 +558,7 @@ async function applyPartialScript() {
 }
 
 document.getElementById('btn-review-script').addEventListener('click', async () => {
+    if (!await confirmAudioLoss('Review the script? When it ends the Editor starts again from the reviewed script.', false)) return;
     try {
         await API.post('/api/review_script', {});
         pollLogs('review', 'script-logs');
@@ -565,6 +569,7 @@ document.getElementById('btn-review-script').addEventListener('click', async () 
 });
 
 document.getElementById('btn-review-script-contextual').addEventListener('click', async () => {
+    if (!await confirmAudioLoss('Review the script? When it ends the Editor starts again from the reviewed script.', false)) return;
     try {
         const rawWindow = parseInt(document.getElementById('review-context-window').value, 10);
         const windowSize = Number.isFinite(rawWindow) ? Math.max(1, Math.min(rawWindow, 12)) : 4;

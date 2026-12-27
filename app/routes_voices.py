@@ -12,6 +12,7 @@ from fastapi import UploadFile, File, Form, HTTPException, APIRouter
 from pydantic import BaseModel
 import requests
 import aiofiles
+from speakers import speaker_name
 from utils import atomic_json_write
 from core import (
     CLONE_VOICES_DIR, CONFIG_PATH, DESIGNED_VOICES_DIR, SCRIPT_PATH, VOICE_CONFIG_PATH, VoiceConfigItem,
@@ -135,7 +136,7 @@ async def save_voice_config(config_data: Dict[str, VoiceConfigItem]):
     # Update current config with new data
     for voice_name, config in config_data.items():
         # Convert Pydantic model to dict
-        current_config[voice_name] = config.model_dump()
+        current_config[speaker_name(voice_name)] = config.model_dump()
 
     atomic_json_write(current_config, VOICE_CONFIG_PATH)
 

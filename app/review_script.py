@@ -9,6 +9,7 @@ import prompt_library
 import time
 
 import script_progress as sp
+from speakers import normalize_entries
 from utils import append_log, apply_llm_thinking, config_path as settings_path, reasoning_text, atomic_json_write, msg, msg_text
 from generate_script import clean_json_string, repair_json_array, salvage_json_entries, sanitize_speakers
 
@@ -441,6 +442,7 @@ def main():
 
     with open(script_path, "r", encoding="utf-8") as f:
         entries = json.load(f)
+    normalize_entries(entries)
 
     print(f"Loaded {len(entries)} script entries for review")
 

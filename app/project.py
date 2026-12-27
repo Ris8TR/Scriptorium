@@ -11,6 +11,7 @@ import wave
 import logging
 import audio_chapters
 import languages
+from speakers import speaker_name
 from utils import atomic_json_write, publish_file, remove_quietly
 from tts import (
     TTSEngine,
@@ -49,7 +50,7 @@ def _spoken(chunk):
 
 def get_speaker(entry):
     """Get speaker from entry, checking both 'speaker' and 'type' fields."""
-    return entry.get("speaker") or entry.get("type") or ""
+    return speaker_name(entry.get("speaker") or entry.get("type"))
 
 
 def _is_structural_text(text):
@@ -504,7 +505,7 @@ class ProjectManager:
             chunk = chunks[index]
             for key in ("text", "instruct", "speaker"):
                 if key in data:
-                    chunk[key] = data[key]
+                    chunk[key] = speaker_name(data[key]) if key == "speaker" else data[key]
 
             # pause_after: set or clear (None removes the key)
             if "pause_after" in data:

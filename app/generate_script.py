@@ -9,6 +9,7 @@ from openai import OpenAI
 import languages
 import prompt_library
 import script_progress as sp
+from speakers import normalize_entries, speaker_name
 from utils import append_log, apply_llm_thinking, atomic_json_write, config_path as settings_path, loads_llm_json, reasoning_text, msg, msg_text
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -254,7 +255,7 @@ UNNAMED_SPEAKERS = frozenset(languages.PLACEHOLDER_SPEAKERS) | {
 
 
 def sanitize_speakers(entries, book_text_lower):
-    """Give to NARRATOR the lines whose speaker is not a real character of the book.
+    """Names in capitals, and to NARRATOR the lines whose speaker is not a real character of the book.
 
     A label is replaced when it is a generic or first-person stand-in ("ME",
     "PROTAGONIST"...) or when none of the words of the name appear anywhere in
@@ -266,7 +267,9 @@ def sanitize_speakers(entries, book_text_lower):
     replaced = {}
     verdicts = {}
     for e in entries:
-        name = str(e.get("speaker", "")).strip()
+        name = speaker_name(e.get("speaker"))
+        if name:
+            e["speaker"] = name
         if not name or name.upper() == "NARRATOR":
             continue
         if name not in verdicts:
@@ -463,6 +466,7 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
 
 def _write_script_output(all_entries):
     """Write annotated_script.json and clear stale chunks.json."""
+    normalize_entries(all_entries)
     output_path = os.path.join("..", "annotated_script.json")
     atomic_json_write(all_entries, output_path)
 

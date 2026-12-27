@@ -25,6 +25,7 @@ import shutil
 import time
 
 import audio_chapters
+from speakers import normalize_entries, normalize_voices, normalize_working_files
 from utils import atomic_json_write
 
 ACTIVE_FILE = "_active.json"
@@ -103,7 +104,7 @@ class SeriesStore:
             raise SeriesError("Series not found.", 404)
         data.setdefault("name", sid)
         data.setdefault("books", [])
-        data.setdefault("voice_config", {})
+        data["voice_config"] = normalize_voices(data.get("voice_config"))
         return data
 
     def _save(self, sid, data):
@@ -160,7 +161,7 @@ class SeriesStore:
         for b in clean:
             if b not in added:
                 continue
-            for speaker, entry in _read_json(self._book_voices(b), {}).items():
+            for speaker, entry in normalize_voices(_read_json(self._book_voices(b), {})).items():
                 if speaker not in vc and isinstance(entry, dict):
                     vc[speaker] = entry
         self._save(sid, data)
@@ -170,7 +171,10 @@ class SeriesStore:
 
     def _book_entries(self, book):
         entries = _read_json(self._book_script(book), [])
-        return entries if isinstance(entries, list) else []
+        if not isinstance(entries, list):
+            return []
+        normalize_entries(entries)
+        return entries
 
     def cast(self, sid):
         """Every character of the series with its lines per book and its voice."""
@@ -191,7 +195,21 @@ class SeriesStore:
             c["voice"] = entry
             c["alias_of"] = (entry or {}).get("alias_of")
             out.append(c)
-        return {"series": self._summary(sid, data), "characters": out}
+        open_book, audio_lines = self.open_book(data["books"])
+        return {"series": self._summary(sid, data), "characters": out,
+                "open_book": open_book, "audio_lines": audio_lines}
+
+    def open_book(self, books):
+        """(the book in the Editor, if it is one of these; its lines with audio).
+
+        Opening another book replaces the chunks, and with them the audio of
+        this one: the page tells what would be lost.
+        """
+        if self.active():
+            return None, 0
+        chunks = _read_json(self._working("chunks.json"), [])
+        audio = sum(1 for c in chunks if isinstance(c, dict) and c.get("audio_path"))
+        return self.book_of_working_script(books), audio
 
     def active(self):
         """{"series": id, "name": ..., "opened": ts} while a series cast is open, else None."""
@@ -234,9 +252,7 @@ class SeriesStore:
             raise SeriesError("No series cast is open.")
         sid = act["series"]
         data = self.get(sid)
-        voices = _read_json(self._working("voice_config.json"), {})
-        if not isinstance(voices, dict):
-            voices = {}
+        voices = normalize_voices(_read_json(self._working("voice_config.json"), {}))
         data["voice_config"] = voices
         self._save(sid, data)
         updated = [b for b in data["books"] if self.apply_to_book(b, voices)]
@@ -246,9 +262,7 @@ class SeriesStore:
         """Merge the series voices into a book's saved voice config (series wins)."""
         if not os.path.exists(self._book_script(book)):
             return False
-        current = _read_json(self._book_voices(book), {})
-        if not isinstance(current, dict):
-            current = {}
+        current = normalize_voices(_read_json(self._book_voices(book), {}))
         current.update(voices)
         atomic_json_write(current, self._book_voices(book))
         return True
@@ -269,6 +283,7 @@ class SeriesStore:
         if os.path.isdir(backup):
             shutil.rmtree(backup)
         os.remove(os.path.join(self.dir, ACTIVE_FILE))
+        normalize_working_files(self.root)
 
         # If the restored script is one of the books of the series, it gets the
         # series voices too, as if it had been loaded from the series.
@@ -289,14 +304,19 @@ class SeriesStore:
         return {"series": act["series"], "book_updated": restored}
 
     def book_of_working_script(self, books):
-        """The book whose saved script is identical to annotated_script.json, if any."""
+        """The book whose saved script is annotated_script.json, if any (names in capitals aside)."""
         path = self._working("annotated_script.json")
         if not os.path.exists(path):
             return None
         digest = _file_hash(path)
+        books = [b for b in books if os.path.exists(self._book_script(b))]
         for b in books:
-            p = self._book_script(b)
-            if os.path.exists(p) and _file_hash(p) == digest:
+            if _file_hash(self._book_script(b)) == digest:
+                return b
+        working = _read_json(path, None)
+        for b in books:
+            saved = _read_json(self._book_script(b), None)
+            if normalize_entries(saved) and saved == working:
                 return b
         return None
 
@@ -309,12 +329,11 @@ class SeriesStore:
             raise SeriesError(f"'{book}' is not a book of this series.", 404)
         if not os.path.exists(self._book_script(book)):
             raise SeriesError(f"Saved script '{book}' not found.", 404)
-        voices = _read_json(self._book_voices(book), {})
-        if not isinstance(voices, dict):
-            voices = {}
+        voices = normalize_voices(_read_json(self._book_voices(book), {}))
         voices.update(data["voice_config"])
         shutil.copy2(self._book_script(book), self._working("annotated_script.json"))
         atomic_json_write(voices, self._working("voice_config.json"))
+        normalize_working_files(self.root)
         audio_chapters.replace_file(os.path.join(self.scripts_dir, book + audio_chapters.COMPANION_SUFFIX),
                                     self._working(audio_chapters.SIDECAR_NAME))
         chunks = self._working("chunks.json")

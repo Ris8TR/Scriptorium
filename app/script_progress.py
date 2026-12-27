@@ -53,6 +53,7 @@ import time
 from collections import Counter
 
 import languages
+from speakers import normalize_entries
 from utils import atomic_json_write, msg, msg_text
 
 PROGRESS_VERSION = 1
@@ -106,6 +107,8 @@ def load_progress(path):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("chunks"), list):
         return None
+    for ch in data["chunks"]:
+        normalize_entries(ch.get("entries"))
     return data
 
 

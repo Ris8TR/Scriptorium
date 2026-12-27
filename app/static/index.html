@@ -25,19 +25,19 @@
 <body>
     <nav class="navbar navbar-expand-xl navbar-dark bg-dark mb-4">
         <div class="container-wide navbar-inner">
-            <a class="navbar-brand" href="#"><i class="fas fa-book-open me-2"></i>Scriptorium <small class="text-secondary fw-normal">(Alexandria)</small></a>
+            <a class="navbar-brand" href="#"><span class="brand-icon"><i class="fas fa-book-open"></i></span>Scriptorium <small class="text-secondary fw-normal">(Alexandria)</small></a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
-                <ul class="navbar-nav">
-                    <li class="nav-item"><a class="nav-link nav-pipeline active" data-tab="setup">1. Setup</a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="script">2. Script</a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="voices">3. Voices</a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="editor">4. Editor</a></li>
-                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="audio">5. Result</a></li>
+                <ul class="navbar-nav nav-group nav-steps">
+                    <li class="nav-item"><a class="nav-link nav-pipeline active" data-tab="setup" title="Setup"><span class="nav-step" data-no-i18n>1</span><span class="nav-step-label">Setup</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="script" title="Script"><span class="nav-step" data-no-i18n>2</span><span class="nav-step-label">Script</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="voices" title="Voices"><span class="nav-step" data-no-i18n>3</span><span class="nav-step-label">Voices</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="editor" title="Editor"><span class="nav-step" data-no-i18n>4</span><span class="nav-step-label">Editor</span></a></li>
+                    <li class="nav-item"><a class="nav-link nav-pipeline" data-tab="audio" title="Result"><span class="nav-step" data-no-i18n>5</span><span class="nav-step-label">Result</span></a></li>
                 </ul>
-                <ul class="navbar-nav nav-tools ms-xl-auto">
+                <ul class="navbar-nav nav-group nav-tools">
                     <li class="nav-item"><a class="nav-link nav-advanced" data-tab="series" title="Book series"><i class="fas fa-layer-group"></i><span class="nav-tool-label">Book series</span></a></li>
                     <li class="nav-item"><a class="nav-link nav-advanced" data-tab="designer" title="Voice Designer"><i class="fas fa-wand-magic-sparkles"></i><span class="nav-tool-label">Voice Designer</span></a></li>
                     <li class="nav-item"><a class="nav-link nav-advanced" data-tab="dataset-builder" title="Dataset"><i class="fas fa-database"></i><span class="nav-tool-label">Dataset</span></a></li>
@@ -45,14 +45,12 @@
                 </ul>
                 <ul class="navbar-nav align-items-xl-center">
                     <li class="nav-item sys-status" title="System status">
-                        <div id="sys-gpu" class="sys-meter d-none">
-                            <div class="sys-meter-text"><span class="sys-meter-name">GPU</span><span id="sys-gpu-val" data-no-i18n></span></div>
-                            <div class="sys-meter-track"><div class="sys-meter-bar"></div></div>
-                        </div>
-                        <div id="sys-disk" class="sys-meter d-none">
-                            <div class="sys-meter-text"><span class="sys-meter-name">Disk</span><span id="sys-disk-val" data-no-i18n></span></div>
-                            <div class="sys-meter-track"><div class="sys-meter-bar"></div></div>
-                        </div>
+                        <div id="sys-cpu" class="sys-meter d-none"><span class="sys-meter-name">CPU</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
+                        <div id="sys-gpu" class="sys-meter d-none"><span class="sys-meter-name">GPU</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
+                        <div id="sys-ram" class="sys-meter d-none"><span class="sys-meter-name">RAM</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
+                        <div id="sys-vram" class="sys-meter d-none"><span class="sys-meter-name">VRAM</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
+                        <div id="sys-disk" class="sys-meter d-none"><span class="sys-meter-name">Disk</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
+                        <div id="sys-temp" class="sys-meter d-none"><span class="sys-meter-name">Temp.</span><span class="sys-meter-track"><span class="sys-meter-bar"></span></span><span class="sys-meter-value" data-no-i18n></span></div>
                     </li>
                     <li class="nav-item ms-xl-3" data-no-i18n>
                         <select id="lang-select" class="form-select form-select-sm bg-dark text-light border-secondary" style="width:auto;" aria-label="Language"></select>
@@ -636,67 +634,95 @@
                     <h4 class="m-0"><i class="fas fa-layer-group me-2"></i>Book series</h4>
                 </div>
                 <div class="card-body">
-                    <p class="mb-2">A series groups the saved scripts of several books and gives them one cast of voices: a character keeps the same voice in every book.</p>
-                    <ol class="small text-muted mb-3">
-                        <li>Generate the script of each book and save it (Script tab, Saved scripts), or add the current script from here.</li>
-                        <li>Press "Edit the series voices": the Voices tab shows the characters of every book together, so personas, voice actors and automatic casting work on the whole series.</li>
-                        <li>Press "Save to the series": the voices are copied into every book. Loading a book of the series always gives it the voices of the series.</li>
-                    </ol>
-                    <div class="row g-2 align-items-end">
-                        <div class="col-md-5">
+                    <p>For books that share their characters: you choose the voices once and every character sounds the same in all the books.</p>
+                    <div class="row g-3 align-items-end">
+                        <div class="col-md-6" id="series-picker">
                             <label class="form-label" for="series-select">Series</label>
-                            <select class="form-select" id="series-select" onchange="seriesSelect(this.value)"></select>
+                            <div class="input-group">
+                                <select class="form-select" id="series-select" onchange="seriesSelect(this.value)"></select>
+                                <button class="btn btn-outline-danger" id="series-delete-btn" onclick="seriesDelete()" title="Delete series"><i class="fas fa-trash"></i></button>
+                            </div>
                         </div>
-                        <div class="col-md-5">
+                        <div class="col-md-6">
                             <label class="form-label" for="series-new-name">New series</label>
                             <div class="input-group">
                                 <input type="text" class="form-control" id="series-new-name" placeholder="Name of the series (e.g. The Moon Saga)">
                                 <button class="btn btn-outline-primary" onclick="seriesCreate()"><i class="fas fa-plus me-1"></i>Create</button>
                             </div>
                         </div>
-                        <div class="col-md-2 text-end">
-                            <button class="btn btn-outline-danger" id="series-delete-btn" onclick="seriesDelete()" style="display:none;"><i class="fas fa-trash me-1"></i>Delete series</button>
-                        </div>
                     </div>
                 </div>
             </div>
 
             <div id="series-detail" style="display:none;">
-                <div class="card mb-3">
-                    <div class="card-header"><h5 class="m-0">Books of the series</h5></div>
+                <div class="card mb-3" id="series-step-1">
+                    <div class="card-header d-flex align-items-center gap-2">
+                        <span class="series-step-number" data-no-i18n>1</span>
+                        <h5 class="m-0">Add the books</h5>
+                        <span class="series-step-state ms-auto small"></span>
+                    </div>
                     <div class="card-body">
+                        <p class="text-muted">Each book is a script you generated and saved in the Script tab. Put them in reading order.</p>
                         <div id="series-books" class="mb-3"></div>
-                        <div class="row g-2">
+                        <div class="row g-3">
                             <div class="col-md-6">
+                                <label class="form-label" for="series-add-saved">Add a saved script</label>
                                 <div class="input-group">
                                     <select class="form-select" id="series-add-saved"></select>
-                                    <button class="btn btn-outline-primary" onclick="seriesAddSaved()"><i class="fas fa-plus me-1"></i>Add saved script</button>
+                                    <button class="btn btn-outline-primary" id="series-add-saved-btn" onclick="seriesAddSaved()"><i class="fas fa-plus me-1"></i>Add</button>
                                 </div>
                             </div>
-                            <div class="col-md-6">
+                            <div class="col-md-6" id="series-add-current">
+                                <label class="form-label" for="series-add-current-name">Or save the script open now and add it</label>
                                 <div class="input-group">
                                     <input type="text" class="form-control" id="series-add-current-name" placeholder="Name for the current script (e.g. Moon 2)">
-                                    <button class="btn btn-outline-primary" onclick="seriesAddCurrent()"><i class="fas fa-file-import me-1"></i>Add current script</button>
+                                    <button class="btn btn-outline-primary" onclick="seriesAddCurrent()"><i class="fas fa-plus me-1"></i>Save and add</button>
                                 </div>
                             </div>
                         </div>
-                        <div class="form-text">When a book is added, the voices it already has are used for the characters the series does not have yet (the earlier books win).</div>
+                        <div class="form-text">The voices a book already has are kept. If two books give a character different voices, the one already in the series wins.</div>
                     </div>
                 </div>
 
-                <div class="card mb-3">
-                    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-                        <h5 class="m-0">Cast of the series <span id="series-cast-count" class="text-muted small"></span></h5>
-                        <button class="btn btn-primary" id="series-open-btn" onclick="seriesOpenCast()"><i class="fas fa-users me-1"></i>Edit the series voices</button>
+                <div class="card mb-3" id="series-step-2">
+                    <div class="card-header d-flex align-items-center gap-2">
+                        <span class="series-step-number" data-no-i18n>2</span>
+                        <h5 class="m-0">Choose the voices</h5>
+                        <span class="series-step-state ms-auto small"></span>
                     </div>
                     <div class="card-body">
-                        <div class="form-check form-switch mb-2">
-                            <input class="form-check-input" type="checkbox" id="series-only-missing" onchange="renderSeriesCast()">
-                            <label class="form-check-label" for="series-only-missing">Show only the characters without a voice</label>
+                        <p class="text-muted">The Voices tab opens with the characters of all the books together. When you have finished, press "Save and close" at the top of the page: the voices are copied into every book.</p>
+                        <div class="d-flex align-items-center flex-wrap gap-3">
+                            <button class="btn btn-primary" id="series-open-btn" onclick="seriesOpenCast()"><i class="fas fa-users me-1"></i><span></span></button>
+                            <div class="flex-grow-1">
+                                <div class="small mb-1" id="series-cast-count"></div>
+                                <div class="progress" style="height:6px;"><div class="progress-bar bg-success" id="series-cast-bar"></div></div>
+                            </div>
+                            <button class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#series-cast-body"><i class="fas fa-list me-1"></i>Characters and voices</button>
                         </div>
-                        <div id="series-cast" class="table-responsive"></div>
+                        <div class="collapse mt-3" id="series-cast-body">
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" id="series-only-missing" onchange="renderSeriesCast()">
+                                <label class="form-check-label" for="series-only-missing">Show only the characters without a voice</label>
+                            </div>
+                            <div id="series-cast" class="table-responsive"></div>
+                            <div class="form-text">A character is recognised by its name: if a book calls it differently, open the voices and set it as an alias of the other name.</div>
+                        </div>
                     </div>
                 </div>
+
+                <div class="card mb-3" id="series-step-3">
+                    <div class="card-header d-flex align-items-center gap-2">
+                        <span class="series-step-number" data-no-i18n>3</span>
+                        <h5 class="m-0">Create the audiobooks, one at a time</h5>
+                        <span class="series-step-state ms-auto small"></span>
+                    </div>
+                    <div class="card-body">
+                        <p class="text-muted">Open a book: it takes the voices of the series. Generate its audio in the Editor tab and merge it, then come back here for the next one.</p>
+                        <div id="series-open-books"></div>
+                    </div>
+                </div>
+
             </div>
         </div>
 

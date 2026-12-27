@@ -99,6 +99,22 @@ def get_gpu_stats():
 
     return stats
 
+def get_cpu_ram_stats():
+    """(processor, memory) of the whole computer; None, None without psutil."""
+    try:
+        import psutil
+        memory = psutil.virtual_memory()
+        used = memory.total - memory.available
+        # the load since the previous call: the page asks every few seconds
+        return {"percent": round(psutil.cpu_percent())}, {
+            "used_gb": used / 1024 ** 3,
+            "total_gb": memory.total / 1024 ** 3,
+            "used_percent": used / memory.total * 100,
+        }
+    except Exception as e:
+        logger.debug(f"Could not get CPU and RAM stats: {e}")
+        return None, None
+
 def check_disk_space(path, required_gb):
     """Check if disk has enough space. Returns (has_space, free_gb)."""
     try:
@@ -110,12 +126,15 @@ def check_disk_space(path, required_gb):
 
 @router.get("/api/system/stats")
 def get_system_stats():  # not async: nvidia-smi must not stop the other requests
-    """Return GPU and Disk statistics."""
+    """Load of the computer: processor, memory, graphics card and disk."""
+    cpu, ram = get_cpu_ram_stats()
     gpu = get_gpu_stats()
     # Check root dir for disk space
     has_space, free_gb = check_disk_space(ROOT_DIR, 1.0) # 1GB threshold for generic warning
     
     return {
+        "cpu": cpu,
+        "ram": ram,
         "gpu": gpu,
         "disk": {
             "free_gb": round(free_gb, 2),

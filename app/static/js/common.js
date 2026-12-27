@@ -27,29 +27,47 @@ function showToast(message, type = 'info', duration = 4000) {
     el.addEventListener('hidden.bs.toast', () => el.remove());
 }
 
-function showConfirm(message) {
+// Ask before going on. okLabel: text of the button that goes on, red when given
+// (for what cannot be undone). Resolves when the window is closed.
+function showConfirm(message, okLabel) {
     return new Promise((resolve) => {
-        const body = document.getElementById('confirmModalBody');
-        body.textContent = message;
-        const modal = new bootstrap.Modal(document.getElementById('confirmModal'));
+        const el = document.getElementById('confirmModal');
         const okBtn = document.getElementById('confirmModalOk');
-        const cancelBtn = document.getElementById('confirmModalCancel');
-
-        function cleanup() {
-            okBtn.removeEventListener('click', onOk);
-            cancelBtn.removeEventListener('click', onCancel);
-            document.getElementById('confirmModal').removeEventListener('hidden.bs.modal', onHidden);
-        }
-        let resolved = false;
-        function onOk() { resolved = true; cleanup(); modal.hide(); resolve(true); }
-        function onCancel() { resolved = true; cleanup(); modal.hide(); resolve(false); }
-        function onHidden() { if (!resolved) { cleanup(); resolve(false); } }
-
+        document.getElementById('confirmModalBody').textContent = message;
+        okBtn.textContent = okLabel || 'OK';
+        okBtn.classList.toggle('btn-danger', !!okLabel);
+        okBtn.classList.toggle('btn-primary', !okLabel);
+        okBtn.disabled = true; // until the window is there: no answer from a double click
+        const modal = bootstrap.Modal.getOrCreateInstance(el);
+        let answer = false;
+        const onOk = () => { answer = true; modal.hide(); };
         okBtn.addEventListener('click', onOk);
-        cancelBtn.addEventListener('click', onCancel);
-        document.getElementById('confirmModal').addEventListener('hidden.bs.modal', onHidden);
+        el.addEventListener('shown.bs.modal', () => { okBtn.disabled = false; }, { once: true });
+        el.addEventListener('hidden.bs.modal', () => {
+            okBtn.removeEventListener('click', onOk);
+            resolve(answer);
+        }, { once: true });
         modal.show();
     });
+}
+
+// Before anything that replaces the open book: its audio leaves the Editor, so
+// say how many lines would be lost and ask. Without audio only the question is
+// asked, unless always is false.
+async function confirmAudioLoss(question, always = true) {
+    let open;
+    try {
+        open = await API.get('/api/open_book');
+    } catch (e) {
+        showToast(tm(e.message), 'error');
+        return false;
+    }
+    const { name, audio_lines: count } = open;
+    if (!count) return !always || showConfirm(tm(question));
+    const warning = name
+        ? t('Warning: "{name}" has {count} lines with audio. The Editor will no longer have them and they will have to be generated again: merge its audiobook first.', { name, count })
+        : t('Warning: the script open now has {count} lines with audio. The Editor will no longer have them and they will have to be generated again: merge its audiobook first.', { count });
+    return showConfirm(`${tm(question)}\n\n${warning}`, t('Continue and lose the audio'));
 }
 
 function escapeHtml(str) {

@@ -1,35 +1,40 @@
 // Loaded last: first load of every tab, once all the functions exist.
 
-// One meter of the bar at the top: text, filled part and colour
-function drawMeter(id, text, percent, level, details) {
-    const meter = document.getElementById(id);
-    meter.classList.remove('d-none', 'is-warning', 'is-danger');
-    if (level) meter.classList.add(level);
+// One meter of the bar at the top; without a text it is hidden. The bar turns
+// yellow and red above the two limits.
+function drawMeter(name, text, percent = 0, limits = [], details = '') {
+    const meter = document.getElementById(`sys-${name}`);
+    meter.classList.toggle('d-none', !text);
+    if (!text) return;
+    const [warning, danger] = limits;
+    meter.classList.toggle('is-danger', percent > danger);
+    meter.classList.toggle('is-warning', percent > warning && !(percent > danger));
     meter.title = details;
-    meter.querySelector('[id$="-val"]').textContent = text;
+    meter.querySelector('.sys-meter-value').textContent = text;
     meter.querySelector('.sys-meter-bar').style.width = `${Math.min(100, Math.max(0, percent))}%`;
 }
 
 async function updateSystemStats() {
     if (document.hidden) return;
     try {
-        const { gpu, disk } = await API.get('/api/system/stats');
-        const number = (value, digits) => value.toLocaleString(document.documentElement.lang || undefined,
+        const { cpu, ram, gpu, disk } = await API.get('/api/system/stats');
+        const number = (value, digits = 0) => value.toLocaleString(document.documentElement.lang || undefined,
             { minimumFractionDigits: digits, maximumFractionDigits: digits });
-        if (gpu) {
-            const total = number(gpu.total_gb, 0);
-            const details = [gpu.name, t('Graphics memory in use: {used} of {total} GB', { used: number(gpu.used_gb, 1), total })];
-            if (gpu.utilization_percent != null) details.push(t('Load: {percent}%', { percent: gpu.utilization_percent }));
-            if (gpu.temperature_c != null) details.push(t('Temperature: {degrees} °C', { degrees: gpu.temperature_c }));
-            drawMeter('sys-gpu', `${number(gpu.used_gb, 1)} / ${total} GB`, gpu.used_percent,
-                gpu.used_percent > 95 ? 'is-danger' : gpu.used_percent > 85 ? 'is-warning' : '', details.join('\n'));
-        } else {
-            document.getElementById('sys-gpu').classList.add('d-none');
-        }
+        const part = m => `${number(m.used_gb, 1)}/${number(m.total_gb)} GB`;
+        const load = percent => percent == null ? '' : `${percent}%`;
+
+        drawMeter('cpu', cpu && load(cpu.percent), cpu?.percent, [], t('Processor load'));
+        drawMeter('ram', ram && part(ram), ram?.used_percent, [85, 95], t('Memory in use'));
+        drawMeter('gpu', gpu && load(gpu.utilization_percent), gpu?.utilization_percent, [],
+            `${t('Graphics card load')}\n${gpu?.name}`);
+        drawMeter('vram', gpu && part(gpu), gpu?.used_percent, [85, 95],
+            `${t('Graphics memory in use')}\n${gpu?.name}`);
+        drawMeter('temp', gpu?.temperature_c != null && `${gpu.temperature_c} °C`, gpu?.temperature_c, [80, 90],
+            `${t('Graphics card temperature')}\n${gpu?.name}`);
         const free = number(disk.free_gb, disk.free_gb < 10 ? 1 : 0);
-        drawMeter('sys-disk', t('{free} GB free', { free }), 100 - disk.free_gb / disk.total_gb * 100,
-            disk.low_space ? 'is-danger' : disk.free_gb < 10 ? 'is-warning' : '',
-            t('Free disk space: {free} of {total} GB', { free, total: number(disk.total_gb, 0) }));
+        drawMeter('disk', t('{free} GB free', { free }), 100 - disk.free_gb / disk.total_gb * 100,
+            disk.low_space ? [0, 0] : disk.free_gb < 10 ? [0, 100] : [],
+            t('Free disk space: {free} of {total} GB', { free, total: number(disk.total_gb) }));
     } catch (e) { console.error('Failed to update system stats', e); }
 }
 document.addEventListener('visibilitychange', updateSystemStats);
@@ -61,4 +66,4 @@ loadChapters();
 loadDesignedVoices();
 dsbLoadProjects();
 updateSystemStats();
-setInterval(updateSystemStats, 10000); // Update every 10s
+setInterval(updateSystemStats, 5000);

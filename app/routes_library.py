@@ -7,6 +7,7 @@ from fastapi import HTTPException, APIRouter
 from pydantic import BaseModel
 from utils import atomic_json_write
 from series import SeriesError
+from speakers import normalize_working_files
 import audio_chapters
 from core import (
     CHUNKS_PATH, ROOT_DIR, SCRIPTS_DIR, SCRIPT_PATH, VOICE_CONFIG_PATH, _child, _refuse_while_busy,
@@ -49,6 +50,12 @@ async def list_saved_scripts():
             })
     scripts.sort(key=lambda x: x["created"], reverse=True)
     return scripts
+
+@router.get("/api/open_book")
+async def get_open_book():
+    """The saved script that is open now (None when it was not saved) and its lines with audio."""
+    name, audio_lines = series_store.open_book([s["name"] for s in await list_saved_scripts()])
+    return {"name": name, "audio_lines": audio_lines}
 
 class ScriptSaveRequest(BaseModel):
     name: str
@@ -93,6 +100,7 @@ async def load_script(request: ScriptLoadRequest):
     companion = os.path.join(SCRIPTS_DIR, f"{request.name}.voice_config.json")
     if os.path.exists(companion):
         shutil.copy2(companion, VOICE_CONFIG_PATH)
+    normalize_working_files(ROOT_DIR)
     audio_chapters.replace_file(_saved_chapters_path(request.name), SCRIPT_CHAPTERS_PATH)
 
     # Delete chunks so they regenerate from the loaded script

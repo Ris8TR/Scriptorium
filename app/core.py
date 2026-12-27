@@ -17,6 +17,7 @@ from utils import atomic_json_write, config_path, safe_child
 from series import SeriesStore
 import script_progress
 from project import ProjectManager
+from speakers import normalize_working_files
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -63,6 +64,9 @@ os.makedirs(VOICELINES_DIR, exist_ok=True)
 
 os.makedirs(VOICE_ACTORS_DIR, exist_ok=True)
 os.makedirs(BUILTIN_LORA_DIR, exist_ok=True)
+
+# A book opened with an older version may still have "LENA" and "Lena"
+normalize_working_files(ROOT_DIR)
 
 # Initialize Project Manager
 project_manager = ProjectManager(ROOT_DIR)
