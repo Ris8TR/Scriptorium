@@ -72,7 +72,22 @@ Click a section to open it.
 
 **▶️ [Listen to a sample](https://github.com/user-attachments/files/25276110/sample.mp3)**
 
-<img src="https://github.com/user-attachments/assets/874b5e30-56d2-4292-b754-4408fc53f5d6" width="30%"></img> <img src="https://github.com/user-attachments/assets/488cde02-6b93-47fa-874b-97a618ae482c" width="30%"></img> <img src="https://github.com/user-attachments/assets/4c0805a6-bb9d-42c1-a9ff-79bb29d0613c" width="30%"></img> <img src="https://github.com/user-attachments/assets/8e58a5bf-ed8f-4864-8545-1e3d9681b0cf" width="30%"></img> <img src="https://github.com/user-attachments/assets/531830da-8668-4189-a0dc-020e6661bfb6" width="30%"></img> 
+<table>
+<tr>
+<td width="50%" align="center"><a href="docs/images/script.png"><img src="docs/images/script.png" alt="1. Script: choose the book and its chapters"></a><br><sub>1. Script: choose the book and its chapters</sub></td>
+<td width="50%" align="center"><a href="docs/images/voices.png"><img src="docs/images/voices.png" alt="2. Voices: one for each character"></a><br><sub>2. Voices: one for each character</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><a href="docs/images/editor.png"><img src="docs/images/editor.png" alt="3. Editor: every line with its direction and audio"></a><br><sub>3. Editor: every line with its direction and audio</sub></td>
+<td width="50%" align="center"><a href="docs/images/result.png"><img src="docs/images/result.png" alt="4. Result: MP3, M4B with chapters, Audacity"></a><br><sub>4. Result: MP3, M4B with chapters, Audacity</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><a href="docs/images/series.png"><img src="docs/images/series.png" alt="Book series: the same voices in every book"></a><br><sub>Book series: the same voices in every book</sub></td>
+<td width="50%" align="center"><a href="docs/images/editor-dark.png"><img src="docs/images/editor-dark.png" alt="Dark theme"></a><br><sub>Dark theme</sub></td>
+</tr>
+</table>
+
+<sub>The book in the pictures is invented.</sub>
 
 </div>
 
@@ -1279,7 +1294,7 @@ alexandria-audiobook/
 │   ├── requirements.txt       # Single install entry point (app/requirements.txt + qwen-tts)
 │   └── docker/                # Dockerfile and docker-compose.yml
 ├── pinokio/                   # Pinokio launcher (install, start, update, reset)
-├── docs/                      # Voice guide, LoRA guide, security policy
+├── docs/                      # Voice guide, LoRA guide, security policy, README pictures
 ├── .github/workflows/ci.yml   # CI: syntax check, unit tests, requirements resolution
 ├── start_windows.bat          # Start here on Windows; the first time it installs everything
 └── README.md
