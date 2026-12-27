@@ -1,10 +1,17 @@
-# Everything Scriptorium needs to run, in one file:
-#   pip install -r install/requirements.txt
+# Everything Scriptorium needs to run, except PyTorch and qwen-tts. In order:
+#   1. PyTorch for your GPU (see README, Installation), otherwise pip installs
+#      the CPU-only build from PyPI
+#   2. pip install -r install/requirements.txt
+#   3. pip install --no-deps qwen-tts==0.1.1
 #
-# PyTorch is not listed: install the build for your GPU first (see README,
-# Installation), otherwise pip installs the CPU-only build from PyPI.
-#
-# app/requirements.txt keeps the pinned app dependencies (the Pinokio
-# installer reads it); qwen-tts is the Qwen3-TTS engine.
+# qwen-tts, the Qwen3-TTS engine, goes last and without its dependencies: it
+# asks for gradio, about 20 more packages that only its demo page uses. What it
+# really needs is here and in app/requirements.txt (transformers, librosa,
+# soundfile), at the versions it accepts.
 -r ../app/requirements.txt
-qwen-tts==0.1.1
+accelerate==1.12.0
+einops==0.8.2
+onnxruntime==1.32.0
+sox==1.5.0
+# For torchvision: Pinokio installs it without its dependencies
+pillow==13.0.0

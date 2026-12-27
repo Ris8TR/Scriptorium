@@ -26,14 +26,14 @@ module.exports = {
       },
       "next": null
     },
-    // amd windows
+    // amd windows (rocm, python 3.12)
     {
       "when": "{{gpu === 'amd' && platform === 'win32'}}",
       "method": "shell.run",
       "params": {
         "venv": "{{args && args.venv ? args.venv : null}}",
         "path": "{{args && args.path ? args.path : '.'}}",
-        "message": "uv pip install torch torch-directml torchaudio torchvision numpy==1.26.4 --force-reinstall"
+        "message": "uv pip install -r ../install/rocm_windows.txt --force-reinstall --no-deps"
       },
       "next": null
     },

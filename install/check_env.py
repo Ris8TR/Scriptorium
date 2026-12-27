@@ -1,4 +1,4 @@
-"""Health check of a freshly built environment, run by the Windows installers.
+"""Health check of a freshly built environment, run by the Windows installers and Pinokio.
 
     <new python> check_env.py [--like <old python>]
 
@@ -6,7 +6,6 @@ Imports everything Scriptorium needs and makes the GPU compute something. With
 --like, it also fails when the old environment could use the GPU and the new
 one cannot. Exit code 0 = the environment can be used.
 """
-import faulthandler
 import subprocess
 import sys
 
@@ -61,8 +60,20 @@ def main():
     return 0
 
 
+def supervise(command, timeout):
+    """Run the check in a process of its own: a hang or a crash in there is an error too."""
+    try:
+        code = subprocess.run(command, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        print(f"[ERROR] No answer after {timeout} seconds: the GPU, its driver and this PyTorch do not work together.")
+        return 1
+    if code:
+        print(f"[ERROR] The environment did not pass the check (exit code {code}).")
+    return 1 if code else 0
+
+
 if __name__ == "__main__":
-    faulthandler.dump_traceback_later(TIMEOUT_S, exit=True)
-    code = main()
-    faulthandler.cancel_dump_traceback_later()
-    sys.exit(code)
+    if "--child" in sys.argv:
+        sys.argv.remove("--child")
+        sys.exit(main())
+    sys.exit(supervise([sys.executable, __file__, *sys.argv[1:], "--child"], TIMEOUT_S))

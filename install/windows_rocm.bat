@@ -112,6 +112,9 @@ echo.
 echo [4/4] Installing the requirements and qwen-tts ...
 %PIP% -r ..\install\requirements.txt
 if errorlevel 1 goto :failed
+rem Without its dependencies: see install\requirements.txt
+%PIP% --no-deps qwen-tts==0.1.1
+if errorlevel 1 goto :failed
 
 call "%~dp0activate_env.bat"
 if errorlevel 1 goto :failed

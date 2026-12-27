@@ -184,7 +184,7 @@ Double-click `start_windows.bat` in the project folder. The first time, when `ap
 | 1 — NVIDIA | `install/windows_cuda.bat` | Python 3.14, PyTorch 2.11.0 CUDA 12.8 | about 4 GB | about 8 GB |
 | 2 — AMD Radeon | `install/windows_rocm.bat` | Python 3.12, ROCm SDK 7.2.1 and PyTorch 2.9.1 for Windows (AMD wheels) | about 3 GB | about 7 GB |
 
-Each installer shows what it will download and asks for confirmation before starting. It then installs `app/requirements.txt` and `qwen-tts`, prints whether PyTorch sees the GPU, and removes the half-built environment if a step fails, so the next start begins again from scratch. The TTS models (about 3.5 GB each) are downloaded later, the first time you generate audio.
+Each installer shows what it will download and asks for confirmation before starting. It then installs `install/requirements.txt` and `qwen-tts`, prints whether PyTorch sees the GPU, and removes the half-built environment if a step fails, so the next start begins again from scratch. The TTS models (about 3.5 GB each) are downloaded later, the first time you generate audio.
 
 - With [uv](https://docs.astral.sh/uv/) installed the right Python version is downloaded automatically; without it, install Python 3.14 (NVIDIA) or 3.12 (AMD) from [python.org](https://www.python.org/downloads/).
 - **Updating an older installation**: Python 3.10 no longer gets security fixes, so `start_windows.bat` offers to update environments that still use it. The new environment is built beside the old one and replaces it only after it passes a check (every library loads, the GPU computes); the old one is kept in `app\env_old`, about 8 GB you can delete later. If anything fails, or you say no, the environment you have keeps working.
@@ -236,14 +236,18 @@ pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url htt
 # pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/rocm6.3                   # AMD on Linux
 # pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu  # CPU only
 
-# 2. Everything else: one file, it includes app/requirements.txt and qwen-tts
+# 2. Everything else, then the TTS engine without its demo page
 pip install -r install/requirements.txt
+pip install --no-deps qwen-tts==0.1.1
 
-# 3. Start the web UI on http://127.0.0.1:4200
+# 3. Check that every library loads and the GPU works
+python install/check_env.py
+
+# 4. Start the web UI on http://127.0.0.1:4200
 cd app && python app.py
 ```
 
-`install/requirements.txt` is the single install entry point; `app/requirements.txt` only holds the pinned app dependencies that it includes. On Windows, `start_windows.bat` finds the same `app/env` and starts the server.
+`install/requirements.txt` includes `app/requirements.txt`, the pinned app dependencies. `qwen-tts` is installed separately with `--no-deps`: it would also bring in Gradio, which only its demo page uses. On Windows, `start_windows.bat` finds the same `app/env` and starts the server.
 
 ### Optional: Chatterbox Multilingual
 
@@ -1290,8 +1294,9 @@ alexandria-audiobook/
 │   ├── windows_rocm.bat       # app/env for AMD GPUs (ROCm 7.2.1)
 │   ├── chatterbox.bat         # optional Chatterbox Multilingual environment (app/env_chatterbox)
 │   ├── activate_env.bat       # last step: checks the new environment and swaps it in
+│   ├── rocm_windows.txt       # ROCm and PyTorch for AMD on Windows (Pinokio)
 │   ├── check_env.py           # the check: libraries load, the GPU computes
-│   ├── requirements.txt       # Single install entry point (app/requirements.txt + qwen-tts)
+│   ├── requirements.txt       # app/requirements.txt + what qwen-tts needs
 │   └── docker/                # Dockerfile and docker-compose.yml
 ├── pinokio/                   # Pinokio launcher (install, start, update, reset)
 ├── docs/                      # Voice guide, LoRA guide, security policy, README pictures
