@@ -151,6 +151,7 @@
  "Save current": "Enregistrer l’actuel",
  "No saved scripts.": "Aucun script enregistré.",
  "Generation log": "Journal de génération",
+ "Audio editor": "Éditeur audio",
  "Voice configuration": "Configuration des voix",
  "Voices are taken from the generated script. Changes are saved automatically.": "Les voix proviennent du script généré. Les modifications sont enregistrées automatiquement.",
  "Generate personas": "Générer les personnages",

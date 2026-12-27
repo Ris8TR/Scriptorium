@@ -151,6 +151,7 @@
  "Save current": "Aktuelles speichern",
  "No saved scripts.": "Keine gespeicherten Skripte.",
  "Generation log": "Erstellungsprotokoll",
+ "Audio editor": "Audio-Editor",
  "Voice configuration": "Stimmenkonfiguration",
  "Voices are taken from the generated script. Changes are saved automatically.": "Die Stimmen werden aus dem erstellten Skript übernommen. Änderungen werden automatisch gespeichert.",
  "Generate personas": "Figuren erstellen",
