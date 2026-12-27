@@ -3,6 +3,12 @@
 The routes_*.py files import from here and never from each other.
 """
 import os
+import old_layout
+from paths import APP_DIR, DATA_DIR, OUTPUT_DIR, PROJECT_DIR
+
+# Before any other module opens or creates files in the new folders
+old_layout.migrate(PROJECT_DIR, int(os.environ.get("ALEXANDRIA_PORT", "4200")))
+
 import gc
 import json
 import logging
@@ -18,35 +24,33 @@ from series import SeriesStore
 import script_progress
 from project import ProjectManager
 from speakers import normalize_working_files
+import script_name
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("AlexandriaUI")
 
 # Paths
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(BASE_DIR)
 CONFIG_PATH = config_path()
-VOICE_CONFIG_PATH = os.path.join(ROOT_DIR, "voice_config.json")
-SCRIPT_PATH = os.path.join(ROOT_DIR, "annotated_script.json")
-AUDIOBOOK_PATH = os.path.join(ROOT_DIR, "cloned_audiobook.mp3")
-M4B_PATH = os.path.join(ROOT_DIR, "audiobook.m4b")
-UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
-SCRIPTS_DIR = os.path.join(ROOT_DIR, "scripts")
-CHUNKS_PATH = os.path.join(ROOT_DIR, "chunks.json")
-SCRIPT_PROGRESS_PATH = script_progress.progress_path(ROOT_DIR)
-DESIGNED_VOICES_DIR = os.path.join(ROOT_DIR, "designed_voices")
-CLONE_VOICES_DIR = os.path.join(ROOT_DIR, "clone_voices")
+VOICE_CONFIG_PATH = os.path.join(DATA_DIR, "voice_config.json")
+SCRIPT_PATH = os.path.join(DATA_DIR, "annotated_script.json")
+UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")
+SCRIPTS_DIR = os.path.join(DATA_DIR, "scripts")
+CHUNKS_PATH = os.path.join(DATA_DIR, "chunks.json")
+SCRIPT_PROGRESS_PATH = script_progress.progress_path(DATA_DIR)
+DESIGNED_VOICES_DIR = os.path.join(DATA_DIR, "designed_voices")
+CLONE_VOICES_DIR = os.path.join(DATA_DIR, "clone_voices")
 # Voice actors: voice_actors/<actor>/<voice>/ref.wav (+ optional ref.txt with its
 # transcript). Installs made before the folder was renamed keep using "Voci".
-VOICE_ACTORS_NAME = "Voci" if (os.path.isdir(os.path.join(ROOT_DIR, "Voci"))
-                               and not os.path.isdir(os.path.join(ROOT_DIR, "voice_actors"))) else "voice_actors"
-VOICE_ACTORS_DIR = os.path.join(ROOT_DIR, VOICE_ACTORS_NAME)
-LORA_MODELS_DIR = os.path.join(ROOT_DIR, "lora_models")
-LORA_DATASETS_DIR = os.path.join(ROOT_DIR, "lora_datasets")
-BUILTIN_LORA_DIR = os.path.join(ROOT_DIR, "builtin_lora")
-DATASET_BUILDER_DIR = os.path.join(ROOT_DIR, "dataset_builder")
+VOICE_ACTORS_NAME = "Voci" if (os.path.isdir(os.path.join(DATA_DIR, "Voci"))
+                               and not os.path.isdir(os.path.join(DATA_DIR, "voice_actors"))) else "voice_actors"
+VOICE_ACTORS_DIR = os.path.join(DATA_DIR, VOICE_ACTORS_NAME)
+LORA_MODELS_DIR = os.path.join(DATA_DIR, "lora_models")
+LORA_DATASETS_DIR = os.path.join(DATA_DIR, "lora_datasets")
+BUILTIN_LORA_DIR = os.path.join(DATA_DIR, "builtin_lora")
+DATASET_BUILDER_DIR = os.path.join(DATA_DIR, "dataset_builder")
 
+os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 os.makedirs(SCRIPTS_DIR, exist_ok=True)
 os.makedirs(DESIGNED_VOICES_DIR, exist_ok=True)
@@ -55,21 +59,21 @@ os.makedirs(LORA_MODELS_DIR, exist_ok=True)
 os.makedirs(LORA_DATASETS_DIR, exist_ok=True)
 os.makedirs(DATASET_BUILDER_DIR, exist_ok=True)
 
-STATIC_DIR = os.path.join(BASE_DIR, "static")
+STATIC_DIR = os.path.join(APP_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 # Create voicelines directory if it doesn't exist to prevent startup error
-VOICELINES_DIR = os.path.join(ROOT_DIR, "voicelines")
+VOICELINES_DIR = os.path.join(DATA_DIR, "voicelines")
 os.makedirs(VOICELINES_DIR, exist_ok=True)
 
 os.makedirs(VOICE_ACTORS_DIR, exist_ok=True)
 os.makedirs(BUILTIN_LORA_DIR, exist_ok=True)
 
 # A book opened with an older version may still have "LENA" and "Lena"
-normalize_working_files(ROOT_DIR)
+normalize_working_files(DATA_DIR)
 
 # Initialize Project Manager
-project_manager = ProjectManager(ROOT_DIR)
+project_manager = ProjectManager(DATA_DIR)
 
 # Reset any chunks stuck in "generating" from a prior interrupted session
 if project_manager.load_chunks():
@@ -178,7 +182,7 @@ def run_process(command: List[str], task_name: str):
     logger.info(f"Starting task {task_name}: {' '.join(command)}")
 
     try:
-        return_code = _stream_subprocess_to_logs(command, BASE_DIR, state)
+        return_code = _stream_subprocess_to_logs(command, APP_DIR, state)
 
         if state.get("cancel"):
             state["logs"].append(f"Task {task_name} cancelled.")
@@ -267,11 +271,21 @@ def _sanitize_name(name: str) -> str:
 
 ## ── Book series (several scripts sharing one cast of voices) ────
 
-series_store = SeriesStore(ROOT_DIR, SCRIPTS_DIR)
+series_store = SeriesStore(DATA_DIR, SCRIPTS_DIR)
 
 
 SERIES_OPEN_DETAIL = ("The voices of a book series are open for editing: "
                       "save or close them in the Book series tab first.")
+
+
+def _output_name():
+    """Name of the open script, for the files in output/; None if it has none."""
+    name = script_name.current(DATA_DIR)
+    if name:
+        return name
+    # Opened with a version that did not keep the name: look for the saved script
+    saved = [f[:-5] for f in sorted(os.listdir(SCRIPTS_DIR)) if f.endswith(".json") and "." not in f[:-5]]
+    return series_store.book_of_working_script(saved)
 
 
 def _refuse_while_series_open():

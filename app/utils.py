@@ -4,6 +4,7 @@ import json
 import time
 import shutil
 import tempfile
+from paths import DATA_DIR
 
 
 # Windows error codes raised by os.replace while another process (the web app
@@ -162,9 +163,8 @@ def msg_text(m):
 
 
 def config_path():
-    """The settings file: ALEXANDRIA_CONFIG_PATH (Docker keeps it on a volume) or app/config.json."""
-    return os.environ.get("ALEXANDRIA_CONFIG_PATH") or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "config.json")
+    """The settings file: ALEXANDRIA_CONFIG_PATH (Docker keeps it on a volume) or data/config.json."""
+    return os.environ.get("ALEXANDRIA_CONFIG_PATH") or os.path.join(DATA_DIR, "config.json")
 
 
 def safe_child(root, name):

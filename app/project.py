@@ -12,7 +12,8 @@ import logging
 import audio_chapters
 import languages
 from speakers import speaker_name
-from utils import atomic_json_write, publish_file, remove_quietly
+import paths
+from utils import atomic_json_write, config_path, publish_file, remove_quietly
 from tts import (
     TTSEngine,
     combine_audio_with_pauses,
@@ -134,7 +135,7 @@ class ProjectManager:
         self.chunks_path = os.path.join(root_dir, "chunks.json")
         self.voicelines_dir = os.path.join(root_dir, "voicelines")
         self.voice_config_path = os.path.join(root_dir, "voice_config.json")
-        self.config_path = os.environ.get("ALEXANDRIA_CONFIG_PATH") or os.path.join(root_dir, "app", "config.json")
+        self.config_path = config_path()
 
         # Ensure voicelines dir exists
         os.makedirs(self.voicelines_dir, exist_ok=True)
@@ -722,8 +723,8 @@ class ProjectManager:
             progress(total_seconds, total_seconds)
         return proc.returncode, tail
 
-    def merge_audio(self, progress=None):
-        """Merge every voiceline into cloned_audiobook.mp3, with the chapters of the book.
+    def merge_audio(self, progress=None, name=None):
+        """Merge every voiceline into output/<name>_<date>.mp3, with the chapters of the book.
 
         progress: optional callable(phase, done, total) with phase in
         "load" (files), "combine" (chunks), "export" (seconds of audio encoded).
@@ -752,10 +753,9 @@ class ProjectManager:
         )
         del audio_segments, timeline, chunks_with_audio
 
-        output_filename = "cloned_audiobook.mp3"
-        output_path = os.path.join(self.root_dir, output_filename)
+        output_path = paths.new_output(name, ".mp3")
         temp_wav = os.path.join(self.root_dir, "temp_merge_combined.wav")
-        temp_output = os.path.join(self.root_dir, "cloned_audiobook.tmp.mp3")
+        temp_output = paths.temp_output(output_path)
         meta_path = os.path.join(self.root_dir, "temp_merge_meta.txt")
         total_s = len(final_audio) / 1000.0
         try:
@@ -776,9 +776,9 @@ class ProjectManager:
             for tmp in (temp_wav, meta_path, temp_output):
                 remove_quietly(tmp)
 
-        return True, output_filename
+        return True, os.path.basename(output_path)
 
-    def export_audacity(self):
+    def export_audacity(self, name=None):
         """Export project as an Audacity-compatible zip with per-speaker WAV tracks,
         a LOF file for auto-import, and a labels file for chunk annotations."""
         chunks_with_audio = self._load_chunks_with_audio()
@@ -819,8 +819,8 @@ class ProjectManager:
 
         # Phase 4 — Zip everything. A track is as long as the whole book: each one
         # goes straight into the zip, so that memory does not grow with the speakers.
-        zip_path = os.path.join(self.root_dir, "audacity_export.zip")
-        temp_zip = os.path.join(self.root_dir, "audacity_export.tmp.zip")
+        zip_path = paths.new_output(name, ".zip")
+        temp_zip = paths.temp_output(zip_path)
         try:
             with zipfile.ZipFile(temp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
                 zf.writestr("project.lof", lof_content)
@@ -833,7 +833,7 @@ class ProjectManager:
         finally:
             remove_quietly(temp_zip)
 
-        return True, zip_path
+        return True, os.path.basename(zip_path)
 
     @staticmethod
     def _write_track(out, placed, total_ms):
@@ -866,7 +866,7 @@ class ProjectManager:
                 cursor += len(data) // frame_bytes
             silence(total - cursor)
 
-    def merge_m4b(self, per_chunk_chapters=False, metadata=None, progress=None):
+    def merge_m4b(self, per_chunk_chapters=False, metadata=None, progress=None, name=None):
         """Merge audio chunks into an M4B audiobook with chapter markers.
 
         Args:
@@ -913,8 +913,8 @@ class ProjectManager:
 
         temp_wav = os.path.join(self.root_dir, "temp_m4b_combined.wav")
         meta_path = os.path.join(self.root_dir, "temp_m4b_meta.txt")
-        output_path = os.path.join(self.root_dir, "audiobook.m4b")
-        temp_output = os.path.join(self.root_dir, "audiobook.tmp.m4b")
+        output_path = paths.new_output(name, ".m4b")
+        temp_output = paths.temp_output(output_path)
 
         try:
             final_audio.export(temp_wav, format="wav")
@@ -965,7 +965,7 @@ class ProjectManager:
             for tmp in [temp_wav, meta_path, temp_output]:
                 remove_quietly(tmp)
 
-        return True, "audiobook.m4b"
+        return True, os.path.basename(output_path)
 
     @classmethod
     def _ffmeta_chapters(cls, chapters):

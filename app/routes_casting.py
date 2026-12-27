@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from utils import atomic_json_write
 import languages
 from core import (
-    CONFIG_PATH, ROOT_DIR, SCRIPT_PATH, VOICE_ACTORS_DIR, VOICE_ACTORS_NAME, VOICE_CONFIG_PATH,
+    CONFIG_PATH, DATA_DIR, SCRIPT_PATH, VOICE_ACTORS_DIR, VOICE_ACTORS_NAME, VOICE_CONFIG_PATH,
     VoiceConfigItem, logger, process_state,
 )
 
@@ -158,7 +158,7 @@ def _run_voice_assign(actor: str, reanalyze: bool):
         log(f"{len(characters)} characters in the script, voices of {actor}: "
             + ", ".join(v["name"] for v in usable))
 
-        cache = {} if reanalyze else voice_assign.load_cache(ROOT_DIR)
+        cache = {} if reanalyze else voice_assign.load_cache(DATA_DIR)
         todo = [n for n in sorted(characters, key=lambda n: -stats[n]["lines"]) if n not in cache]
         ask_narrator = "__narrator__" not in cache
         if todo or ask_narrator:
@@ -185,7 +185,7 @@ def _run_voice_assign(actor: str, reanalyze: bool):
                     log("Cancelled")
                     return
                 cache.update(fresh)
-            voice_assign.save_cache(ROOT_DIR, {k: v for k, v in cache.items() if v.get("source") == "llm"})
+            voice_assign.save_cache(DATA_DIR, {k: v for k, v in cache.items() if v.get("source") == "llm"})
         else:
             log("Every character was analyzed already: using the saved analysis")
 

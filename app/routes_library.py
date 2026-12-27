@@ -9,8 +9,9 @@ from utils import atomic_json_write
 from series import SeriesError
 from speakers import normalize_working_files
 import audio_chapters
+import script_name
 from core import (
-    CHUNKS_PATH, ROOT_DIR, SCRIPTS_DIR, SCRIPT_PATH, VOICE_CONFIG_PATH, _child, _refuse_while_busy,
+    CHUNKS_PATH, DATA_DIR, SCRIPTS_DIR, SCRIPT_PATH, VOICE_CONFIG_PATH, _child, _refuse_while_busy,
     _refuse_while_series_open, _sanitize_name, logger, process_state, project_manager, series_store,
 )
 
@@ -18,7 +19,7 @@ router = APIRouter()
 
 ## ── Saved Scripts ──────────────────────────────────────────────
 
-SCRIPT_CHAPTERS_PATH = os.path.join(ROOT_DIR, audio_chapters.SIDECAR_NAME)
+SCRIPT_CHAPTERS_PATH = os.path.join(DATA_DIR, audio_chapters.SIDECAR_NAME)
 
 
 def _saved_chapters_path(name: str) -> str:
@@ -78,6 +79,7 @@ async def save_script(request: ScriptSaveRequest):
         shutil.copy2(VOICE_CONFIG_PATH, os.path.join(SCRIPTS_DIR, f"{safe_name}.voice_config.json"))
     _save_script_chapters(safe_name)
 
+    script_name.remember(DATA_DIR, safe_name)
     logger.info(f"Script saved as '{safe_name}'")
     return {"status": "saved", "name": safe_name}
 
@@ -96,11 +98,12 @@ async def load_script(request: ScriptLoadRequest):
         raise HTTPException(status_code=404, detail=f"Saved script '{request.name}' not found.")
 
     shutil.copy2(src, SCRIPT_PATH)
+    script_name.remember(DATA_DIR, request.name)
 
     companion = os.path.join(SCRIPTS_DIR, f"{request.name}.voice_config.json")
     if os.path.exists(companion):
         shutil.copy2(companion, VOICE_CONFIG_PATH)
-    normalize_working_files(ROOT_DIR)
+    normalize_working_files(DATA_DIR)
     audio_chapters.replace_file(_saved_chapters_path(request.name), SCRIPT_CHAPTERS_PATH)
 
     # Delete chunks so they regenerate from the loaded script
@@ -252,5 +255,6 @@ async def series_load_book(sid: str, request: SeriesBookRequest):
     """Make a book of the series the current script, with the voices of the series."""
     _refuse_while_busy()
     result = _series_call(series_store.load_book, sid, request.book)
+    script_name.remember(DATA_DIR, request.book)
     logger.info(f"Book '{request.book}' of series '{sid}' loaded")
     return {"status": "loaded", **result}

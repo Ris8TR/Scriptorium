@@ -8,11 +8,12 @@ import subprocess
 from fastapi import HTTPException, APIRouter
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from paths import PROJECT_DIR
 from utils import atomic_json_write
 import languages
 import prompt_library
 from core import (
-    CONFIG_PATH, ROOT_DIR, STATIC_DIR, logger, project_manager,
+    CONFIG_PATH, DATA_DIR, STATIC_DIR, logger, project_manager,
 )
 
 router = APIRouter()
@@ -130,7 +131,7 @@ def get_system_stats():  # not async: nvidia-smi must not stop the other request
     cpu, ram = get_cpu_ram_stats()
     gpu = get_gpu_stats()
     # Check root dir for disk space
-    has_space, free_gb = check_disk_space(ROOT_DIR, 1.0) # 1GB threshold for generic warning
+    has_space, free_gb = check_disk_space(DATA_DIR, 1.0) # 1GB threshold for generic warning
     
     return {
         "cpu": cpu,
@@ -138,7 +139,7 @@ def get_system_stats():  # not async: nvidia-smi must not stop the other request
         "gpu": gpu,
         "disk": {
             "free_gb": round(free_gb, 2),
-            "total_gb": round(shutil.disk_usage(ROOT_DIR).total / (1024 ** 3), 2),
+            "total_gb": round(shutil.disk_usage(DATA_DIR).total / (1024 ** 3), 2),
             "low_space": not has_space
         }
     }
@@ -228,7 +229,7 @@ async def read_index():
 
 @router.get("/favicon.ico")
 async def read_favicon():
-    favicon_path = os.path.join(ROOT_DIR, "icon.png")
+    favicon_path = os.path.join(PROJECT_DIR, "pinokio", "icon.png")
     if os.path.exists(favicon_path):
         return FileResponse(favicon_path, media_type="image/png")
     raise HTTPException(status_code=404, detail="Favicon not found")
@@ -268,7 +269,7 @@ async def get_config():
     config["prompts"] = prompts
 
     # Include current input file info if available
-    state_path = os.path.join(ROOT_DIR, "state.json")
+    state_path = os.path.join(DATA_DIR, "state.json")
     if os.path.exists(state_path):
         try:
             with open(state_path, "r", encoding="utf-8") as sf:

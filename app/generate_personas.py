@@ -7,6 +7,7 @@ import argparse
 import shutil
 from openai import OpenAI
 
+from paths import DATA_DIR
 from tts import TTSEngine, sanitize_filename
 from utils import atomic_json_write as _atomic_json_write, apply_llm_thinking, config_path, loads_llm_json
 import languages
@@ -619,7 +620,7 @@ def main():
     parser.add_argument("--narration-window", type=int, default=4, help="How many preceding narrator lines to include as intro context")
     args = parser.parse_args()
 
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = DATA_DIR
     script_path = os.path.join(root, "annotated_script.json")
     voice_config_path = os.path.join(root, "voice_config.json")
     app_config_path = config_path()
@@ -654,7 +655,7 @@ def main():
             with open(app_config_path, "r", encoding="utf-8") as f:
                 config = json.load(f)
         except Exception as e:
-            print(f"Warning: Failed to load app/config.json: {e}")
+            print(f"Warning: Failed to load config.json: {e}")
 
     llm_cfg = config.get("llm", {})
     base_url = llm_cfg.get("base_url", "http://localhost:11434/v1")

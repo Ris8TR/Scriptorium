@@ -46,7 +46,7 @@ Click a section to open it.
 
 - **MiniMax cloud voices** (optional) — clone a voice from a recording or design one from a description with the MiniMax API (global or mainland China endpoints, models speech-2.8-hd to speech-01-hd), through two HTTP endpoints. See [MiniMax](#minimax-this-fork).
 - **Book series** — a *Book series* tab groups the saved scripts of several books and gives them one shared cast, so a character keeps the same voice from one book to the next. See [Book Series Tab](#book-series-tab).
-- **Voice actors and automatic casting** — put the reference recordings of a voice actor in `voice_actors/<actor>/<voice>/ref.wav` (folders named `Narrator`, `Woman1`, `Man2`, `Girl1`, `Boy1`…); the LLM works out the sex and age of every character and the voices are handed out by number of lines, with minor characters sharing the voice of someone who never appears in the same scenes.
+- **Voice actors and automatic casting** — put the reference recordings of a voice actor in `data/voice_actors/<actor>/<voice>/ref.wav` (folders named `Narrator`, `Woman1`, `Man2`, `Girl1`, `Boy1`…); the LLM works out the sex and age of every character and the voices are handed out by number of lines, with minor characters sharing the voice of someone who never appears in the same scenes.
 
 #### 🔊 Sound
 
@@ -60,7 +60,7 @@ Click a section to open it.
 
 - **Windows launcher** — `start_windows.bat` starts the app and, on the first run, asks for NVIDIA or AMD and installs the environment (see [Option A](#option-a-windows-launcher-nvidia-or-amd)). AMD Radeon GPUs can use ROCm on Windows.
 - **Current Python and libraries** — Python 3.14 (3.12 for AMD and Docker) instead of the retired 3.10, PyTorch 2.11 and an up-to-date web stack; older installations are updated side by side, with the old environment kept as a backup.
-- **Windows robustness** — native crashes (CUDA aborts, access violations) are written to `logs/crash.log` instead of closing the window silently; JSON saves retry when Windows reports the file as in use (antivirus, the app reading it).
+- **Windows robustness** — native crashes (CUDA aborts, access violations) are written to `data/logs/crash.log` instead of closing the window silently; JSON saves retry when Windows reports the file as in use (antivirus, the app reading it).
 
 </details>
 
@@ -192,14 +192,15 @@ For integration into automated pipelines or server deployments:
 ```bash
 git clone https://github.com/Ris8TR/alexandria-audiobook.git
 cd alexandria-audiobook
-docker compose up --build
+docker compose -f install/docker/docker-compose.yml up --build
 ```
 
 Requires [Docker](https://docs.docker.com/get-docker/) with the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) (NVIDIA GPUs only). The web UI opens at `http://localhost:4200`. TTS models download on first use and are cached in a Docker volume.
 
 - **LLM server on the same computer**: in Setup use `http://host.docker.internal:<port>/v1` as Base URL (for example `:1234` for LM Studio, `:11434` for Ollama). `localhost` inside the container is the container itself.
-- **Your files** live in `data/` next to `docker-compose.yml` and survive rebuilds: uploaded books, saved scripts, book series, voice actors (`data/voice_actors/<actor>/<voice>/ref.wav`), designed and clone voices, LoRA models and datasets, settings, voicelines and `crash.log`.
-- **The script you are working on** (current script, voices, Editor chunks) and the merged audiobook stay inside the container: save the script in *Saved scripts* and download the audiobook before rebuilding the image.
+- **Your files** live in `data/` in the project folder and survive rebuilds: uploaded books, the open script, saved scripts, book series, voice actors (`data/voice_actors/<actor>/<voice>/ref.wav`), designed and clone voices, LoRA models and datasets, settings, voicelines and `crash.log`.
+- **Finished audiobooks** are in `output/`.
+- Files of an older container setup (voicelines in `data/output`, settings in `data/config`) are moved to the new places at the first start. The model cache volume has a new name, so the models may be downloaded again once.
 - Chatterbox is not included in the image.
 
 > [!WARNING]
@@ -221,13 +222,13 @@ pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url htt
 # pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu  # CPU only
 
 # 2. Everything else: one file, it includes app/requirements.txt and qwen-tts
-pip install -r requirements.txt
+pip install -r install/requirements.txt
 
 # 3. Start the web UI on http://127.0.0.1:4200
 cd app && python app.py
 ```
 
-`requirements.txt` in the project root is the single install entry point; `app/requirements.txt` only holds the pinned app dependencies that it includes. On Windows, `start_windows.bat` finds the same `app/env` and starts the server.
+`install/requirements.txt` is the single install entry point; `app/requirements.txt` only holds the pinned app dependencies that it includes. On Windows, `start_windows.bat` finds the same `app/env` and starts the server.
 
 ### Optional: Chatterbox Multilingual
 
@@ -258,11 +259,11 @@ Good to know:
 
 ### Voice cloning and consent
 
-Clone **only your own voice, or the voice of someone who gave you explicit permission** for this use. This applies to clone voices, the reference recordings in `voice_actors/` and LoRA training datasets alike.
+Clone **only your own voice, or the voice of someone who gave you explicit permission** for this use. This applies to clone voices, the reference recordings in `data/voice_actors/` and LoRA training datasets alike.
 
 - Cloning a real person without consent can violate their rights to their voice and image, privacy and data-protection laws (a voice is biometric data in many countries) and the terms of the platforms where you publish the result.
 - Keep the written permission of every voice actor you use, and tell your listeners that the audiobook uses synthetic voices.
-- `voice_actors/` and `Voci/` are excluded from git on purpose: never publish someone else's recordings.
+- `data/voice_actors/` and `Voci/` are excluded from git on purpose: never publish someone else's recordings.
 
 <a id="keep-the-library-local"></a>
 
@@ -409,7 +410,7 @@ Configure connections to your LLM and TTS engine.
 - **Mode** - `local` (built-in engine) or `external` (connect to Gradio server)
 - **Device** - `auto` (recommended), `cuda`, `cpu`, or `mps`
 - **Engine for cloned voices** - `Qwen3-TTS` (default) or `Chatterbox Multilingual` for every clone voice (voice actors, personas, clone files), with its expressiveness, voice guidance and temperature. Shows whether Chatterbox is installed. See [Chatterbox](#optional-chatterbox-multilingual)
-- **Book language** - The language of the book: it picks the TTS synthesis language and the default LLM prompts (`prompts/<language>/`). English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian, Spanish, or Auto (let the model detect)
+- **Book language** - The language of the book: it picks the TTS synthesis language and the default LLM prompts (`app/prompts/<language>/`). English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian, Spanish, or Auto (let the model detect)
 - **Parallel Workers** - Batch size for fast batch rendering (higher = more VRAM usage)
 - **Batch Seed** - Fixed seed for reproducible batch output (leave empty for random)
 - **Compile Codec** - Enable `torch.compile` for 3-4x faster batch decoding (adds ~30-60s warmup on first generation)
@@ -423,7 +424,7 @@ Configure connections to your LLM and TTS engine.
 - **Generation Settings** - Chunk size and max tokens for LLM responses
 - **LLM Sampling Parameters** - Temperature, Top P, Top K, Min P, and Presence Penalty
 - **Banned Tokens** - Comma-separated list of tokens to ban from LLM output (useful for disabling thinking mode on models like GLM4, DeepSeek-R1, etc.)
-- **Prompt Customization** - System and user prompts used for script generation. Defaults are loaded from `prompts/<language>/default_prompts.txt` for the book language selected above, and can be customized in the UI. Prompts you have not edited switch automatically when you change the book language. Click "Reset to Defaults" to reload the file-based defaults (picks up edits without restarting the app)
+- **Prompt Customization** - System and user prompts used for script generation. Defaults are loaded from `app/prompts/<language>/default_prompts.txt` for the book language selected above, and can be customized in the UI. Prompts you have not edited switch automatically when you change the book language. Click "Reset to Defaults" to reload the file-based defaults (picks up edits without restarting the app)
 
 ### Script Tab
 Upload a text file (.txt, .md, .epub, or .pdf) and generate the annotated script. EPUB and PDF files are automatically converted to plain text on upload.
@@ -444,7 +445,7 @@ The LLM converts your book into a structured JSON format with:
 4. Short consecutive narrator entries covering the same scene are merged
 5. Invalid instruct fields (physical actions instead of voice directions) are corrected
 
-Review prompts are customizable in `prompts/<language>/review_prompts.txt` (same format as `default_prompts.txt`).
+Review prompts are customizable in `app/prompts/<language>/review_prompts.txt` (same format as `default_prompts.txt`).
 
 **Script Progress** - Every chunk is saved to `script_progress.json` as soon as the LLM answers. The panel lists the chunks with their status and the passages of the book that seem to be missing from the generated script. From there you can:
 - **Stop** the generation (finished chunks stay saved) and **Resume** it later, also after a crash or a lost connection
@@ -485,7 +486,7 @@ Aliases resolve transitively (A → B → C uses C's config) with cycle detectio
 
 > Use only recordings of voice actors who agreed to be cloned: see [Voice cloning and consent](#voice-cloning-and-consent).
 
-Put the recordings of a voice actor in `voice_actors/<actor>/<voice>/ref.wav`, with one folder per voice named by category and number: `Narrator`, `Woman1`, `Man2`, `Girl1`, `Boy1`… (the same words in the other supported languages work too). Add `ref.txt` with the exact transcript of `ref.wav`, or write it in the Voices tab: without it only the timbre is cloned, which is less faithful.
+Put the recordings of a voice actor in `data/voice_actors/<actor>/<voice>/ref.wav`, with one folder per voice named by category and number: `Narrator`, `Woman1`, `Man2`, `Girl1`, `Boy1`… (the same words in the other supported languages work too). Add `ref.txt` with the exact transcript of `ref.wav`, or write it in the Voices tab: without it only the timbre is cloned, which is less faithful.
 
 - Pick an actor and a voice for each character by hand, or
 - **Automatic casting** - the LLM reads the script to work out sex and age of every character, then the voices are handed out by number of lines; minor characters share the voice of someone who never appears in the same scenes. The proposal is shown for review before being written to `voice_config.json`. The LLM analysis is cached in `voice_assign_cache.json`.
@@ -683,12 +684,14 @@ Vocalizations are written as real pronounceable text that the TTS speaks directl
 <details>
 <summary><b>📂 Output files</b></summary>
 
+Everything you export goes to the `output/` folder, named after the script and the day it was made: `<script>_<date>`. Exporting the same script again on the same day replaces the file; on another day it makes a new one.
+
 **Final Audiobook:**
-- `cloned_audiobook.mp3` - Combined audiobook with natural pauses
+- `output/la_luna_2026-12-27.mp3` - Combined audiobook with natural pauses
 
 **Individual Voicelines (for DAW editing):**
 ```
-voicelines/
+data/voicelines/
 ├── voiceline_0001_narrator_5f0c2a91.mp3
 ├── voiceline_0002_elena_b7d41e08.mp3
 ├── voiceline_0003_marcus_c93a6f52.mp3
@@ -702,7 +705,7 @@ Files are numbered in timeline order with speaker names for easy:
 
 **Audacity Export (per-speaker tracks):**
 ```
-audacity_export.zip
+output/la_luna_2026-12-27.zip
 ├── project.lof       # Open this in Audacity to import all tracks
 ├── labels.txt        # Import via File > Import > Labels for chunk annotations
 ├── narrator.wav      # Full-length track with only NARRATOR audio
@@ -714,7 +717,7 @@ audacity_export.zip
 Each WAV track is padded to the same total duration with silence where other speakers are talking. Playing all tracks simultaneously sounds identical to the merged MP3.
 
 **M4B Audiobook (chaptered):**
-- `audiobook.m4b` - AAC audiobook with embedded chapter markers
+- `output/la_luna_2026-12-27.m4b` - AAC audiobook with embedded chapter markers
 - Chapters of the EPUB or PDF, or detected from the script headings for other books; per-chunk when toggled
 - Compatible with Audiobookshelf, Apple Books, VLC, Haruna, and most audiobook players
 
@@ -861,7 +864,7 @@ curl http://127.0.0.1:4200/api/minimax/options
 curl -X POST http://127.0.0.1:4200/api/minimax/voice_clone \
   -F "file=@narrator.wav" -F "voice_id=Narrator_01" -F "preview_text=Good evening, reader."
 
-# Design a voice from a description; the preview is saved under designed_voices/minimax/
+# Design a voice from a description; the preview is saved under data/designed_voices/minimax/
 curl -X POST http://127.0.0.1:4200/api/minimax/voice_design \
   -H "Content-Type: application/json" \
   -d '{"prompt": "A calm, warm old librarian", "preview_text": "Welcome to the library."}'
@@ -1126,13 +1129,13 @@ For script generation, non-thinking models work best:
 
 ### The server window closes without a message (Windows)
 
-A native error (CUDA abort, access violation) kills Python before it can print anything. This fork writes the traceback to `logs/crash.log`: check the end of that file.
+A native error (CUDA abort, access violation) kills Python before it can print anything. This fork writes the traceback to `data/logs/crash.log`: check the end of that file.
 
 ### TTS generation fails
 - Check the Pinokio terminal for model loading errors
 - Ensure sufficient VRAM (16+ GB recommended for bfloat16)
 - For external mode, ensure the Gradio TTS server is running at the configured URL
-- Check voice_config.json has valid settings for all speakers
+- Check data/voice_config.json has valid settings for all speakers
 - For clone voices, verify reference audio exists and transcript is accurate
 
 ### Slow batch generation
@@ -1186,23 +1189,23 @@ Conda's bundled ffmpeg on Windows often lacks the MP3 encoder (libmp3lame). Scri
 <details>
 <summary><b>✒️ Prompt customization</b></summary>
 
-LLM prompts are stored in plain-text files in `prompts/<language code>/`, split into sections by a `---SEPARATOR---` delimiter:
+LLM prompts are stored in plain-text files in `app/prompts/<language code>/`, split into sections by a `---SEPARATOR---` delimiter:
 
 - **`default_prompts.txt`** — script generation (system prompt, user prompt)
 - **`review_prompts.txt`** — script review (system prompt, user prompt)
 - **`persona_prompts.txt`** — persona generation (system prompt, basic user prompt, advanced compilation prompt)
 
 **How it works:**
-- The book language (Setup > Book language) picks the folder: `prompts/it/` for Italian, `prompts/fr/` for French, and so on. A language can provide only some of the files: the missing ones are taken from `prompts/en/`, where `<<LANGUAGE>>` is replaced with the name of the book language.
+- The book language (Setup > Book language) picks the folder: `app/prompts/it/` for Italian, `app/prompts/fr/` for French, and so on. A language can provide only some of the files: the missing ones are taken from `app/prompts/en/`, where `<<LANGUAGE>>` is replaced with the name of the book language.
 - `app/prompt_library.py` reads the files on every request, so edits take effect without restarting the app.
 - `config.json` stores only the prompts you have edited. A prompt identical to one of the shipped defaults counts as not edited and keeps following the book language.
 - The "Reset to Defaults" button in the Web UI fetches the defaults for the selected book language via `/api/default_prompts`.
 
 **To customize prompts:**
 1. **For this installation:** edit the prompts in the Setup tab's Prompt Customization section and save.
-2. **For everyone:** edit the files in `prompts/<language>/` — changes are picked up on the next request.
+2. **For everyone:** edit the files in `app/prompts/<language>/` — changes are picked up on the next request.
 
-**Adding a book language:** create `prompts/<code>/default_prompts.txt` (copy `prompts/en/default_prompts.txt` and rewrite it for the dialogue conventions of the language), then add the language to `app/languages.py` (name, context labels and first-person pronouns).
+**Adding a book language:** create `app/prompts/<code>/default_prompts.txt` (copy `app/prompts/en/default_prompts.txt` and rewrite it for the dialogue conventions of the language), then add the language to `app/languages.py` (name, context labels and first-person pronouns).
 
 </details>
 
@@ -1233,7 +1236,7 @@ alexandria-audiobook/
 │   ├── review_script.py       # LLM script review (second pass)
 │   ├── utils.py               # Shared utilities (atomic JSON writes, translatable messages)
 │   ├── languages.py           # Book languages: names, prompt labels, word lists
-│   ├── prompt_library.py      # Default prompts per book language (reads prompts/)
+│   ├── prompt_library.py      # Default prompts per book language (reads app/prompts/)
 │   ├── epub_book.py           # EPUB text and chapters (nav, NCX, headings)
 │   ├── pdf_book.py            # PDF text and chapters (bookmarks, headings)
 │   ├── audio_chapters.py      # Chapter of every script line, M4B markers
@@ -1248,41 +1251,41 @@ alexandria-audiobook/
 │   ├── series.py              # Book series: shared cast of voices across several scripts
 │   ├── fast_codepredictor.py  # Faster Qwen3-TTS code predictor loop
 │   ├── project.py             # Chunk management & batch generation
-│   ├── config.json            # Runtime configuration (gitignored)
+│   ├── paths.py               # Where data/ and output/ are, names of the finished files
+│   ├── old_layout.py          # Moves the files of older installs to data/ and output/
+│   ├── script_name.py         # Name of the open script
+│   ├── prompts/               # LLM prompts per book language (en, it, fr, es, de)
+│   ├── builtin_lora.json      # Pre-trained LoRA voice presets (list used offline)
+│   ├── tests/                 # Unit tests (python -m unittest discover -s app/tests)
 │   ├── static/index.html      # Web UI (HTML only)
 │   ├── static/css/, static/js/ # Style and scripts of the page, one script per tab; main.js is loaded last
 │   ├── static/i18n.js         # Interface translation
 │   ├── static/locales/        # Interface catalogs (it, fr, es, de)
 │   └── requirements.txt       # Python dependencies
-├── builtin_lora/              # Pre-trained LoRA voice presets
-├── dataset_builder/           # Dataset builder project workspace (gitignored)
-├── designed_voices/           # Saved Voice Designer outputs (gitignored)
-├── lora_datasets/             # Uploaded/generated training datasets (gitignored)
-├── lora_models/               # Trained LoRA adapters (gitignored)
-├── prompts/                   # LLM prompts per book language (en, it, fr, es, de)
-├── voice_actors/              # Voice actor reference recordings (gitignored)
-├── series/                    # Book series and their shared voices (gitignored)
-├── start_windows.bat          # Windows launcher; creates app/env on the first run
-├── install/                   # Windows installers, started by start_windows.bat or by hand
+├── data/                      # Your files (gitignored): back up this folder
+│   ├── config.json            # Settings
+│   ├── uploads/, scripts/, series/ # Books, saved scripts, book series
+│   ├── voicelines/            # Audio of the lines of the open book
+│   ├── voice_actors/, designed_voices/, clone_voices/ # Voices
+│   ├── lora_models/, lora_datasets/, dataset_builder/, builtin_lora/ # LoRA training and adapters
+│   └── logs/                  # crash.log and the answers of the LLM
+├── output/                    # Finished audiobooks: MP3, M4B, Audacity ZIP (gitignored)
+├── install/                   # Installers, started by start_windows.bat or by hand
 │   ├── windows_cuda.bat       # app/env for NVIDIA GPUs (CUDA 12.8)
 │   ├── windows_rocm.bat       # app/env for AMD GPUs (ROCm 7.2.1)
 │   ├── chatterbox.bat         # optional Chatterbox Multilingual environment (app/env_chatterbox)
 │   ├── activate_env.bat       # last step: checks the new environment and swaps it in
-│   └── check_env.py           # the check: libraries load, the GPU computes
-├── docs/                      # Extra documentation
-│   ├── VOICE_REFERENCE.md     # Voice types and settings in depth
-│   ├── lora.md                # LoRA training guide
-│   └── SECURITY.md            # Security policy and how to report a vulnerability
-├── requirements.txt           # Single install entry point (app/requirements.txt + qwen-tts)
-├── tests/                     # Unit tests, standard library only (python -m unittest discover -s tests)
+│   ├── check_env.py           # the check: libraries load, the GPU computes
+│   ├── requirements.txt       # Single install entry point (app/requirements.txt + qwen-tts)
+│   └── docker/                # Dockerfile and docker-compose.yml
+├── pinokio/                   # Pinokio launcher (install, start, update, reset)
+├── docs/                      # Voice guide, LoRA guide, security policy
 ├── .github/workflows/ci.yml   # CI: syntax check, unit tests, requirements resolution
-├── install.js                 # Pinokio installer
-├── start.js                   # Pinokio launcher
-├── reset.js                   # Reset script
-├── pinokio.js                 # Pinokio UI config
-├── pinokio.json               # Pinokio metadata
+├── start_windows.bat          # Start here on Windows; the first time it installs everything
 └── README.md
 ```
+
+Older versions kept all of this in the project folder. At the first start your files are moved to `data/` and `output/` by themselves: nothing is copied, overwritten or deleted.
 
 </details>
 

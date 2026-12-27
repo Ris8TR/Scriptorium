@@ -13,7 +13,7 @@ import script_progress
 from epub_book import extract_epub_chapters, chapter_index, select_text
 from pdf_book import extract_pdf_chapters
 from core import (
-    CHUNKS_PATH, CONFIG_PATH, ROOT_DIR, SCRIPT_PATH, SCRIPT_PROGRESS_PATH, UPLOADS_DIR, _child,
+    CHUNKS_PATH, CONFIG_PATH, DATA_DIR, SCRIPT_PATH, SCRIPT_PROGRESS_PATH, UPLOADS_DIR, _child,
     _refuse_while_series_open, _start_job, logger, process_state, run_process,
 )
 
@@ -25,7 +25,7 @@ class ContextualReviewRequest(BaseModel):
     window_size: int = 4
 
 def _load_state():
-    state_path = os.path.join(ROOT_DIR, "state.json")
+    state_path = os.path.join(DATA_DIR, "state.json")
     if os.path.exists(state_path):
         with open(state_path, "r", encoding="utf-8") as f:
             try:
@@ -36,7 +36,7 @@ def _load_state():
 
 
 def _save_state(state):
-    atomic_json_write(state, os.path.join(ROOT_DIR, "state.json"))
+    atomic_json_write(state, os.path.join(DATA_DIR, "state.json"))
 
 
 def _chapters_path_for(txt_path: str) -> str:
@@ -156,7 +156,7 @@ async def generate_script(request: GenerateScriptRequest = GenerateScriptRequest
         return {"status": "started", "resume": True}
 
     # Get input file from state.json
-    state_path = os.path.join(ROOT_DIR, "state.json")
+    state_path = os.path.join(DATA_DIR, "state.json")
     if not os.path.exists(state_path):
         raise HTTPException(status_code=400, detail="No input file selected")
 
@@ -248,7 +248,7 @@ async def get_script_progress():
 async def get_review_progress():
     """Batch-by-batch state of the current/last script review (review_progress.json)."""
     running = process_state["review"]["running"]
-    path = os.path.join(ROOT_DIR, "review_progress.json")
+    path = os.path.join(DATA_DIR, "review_progress.json")
     if not os.path.exists(path):
         return {"exists": False, "running": running}
     try:

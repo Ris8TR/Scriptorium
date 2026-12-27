@@ -105,7 +105,7 @@
                             <div class="mb-3">
                                 <label class="form-label">Anthropic API key</label>
                                 <input type="password" class="form-control" id="claude-key" autocomplete="off" placeholder="sk-ant-...">
-                                <div class="form-text">Create one at platform.claude.com. If left empty, the ANTHROPIC_API_KEY environment variable is used. It is stored in plain text in app/config.json.</div>
+                                <div class="form-text">Create one at platform.claude.com. If left empty, the ANTHROPIC_API_KEY environment variable is used. It is stored in plain text in data/config.json.</div>
                             </div>
                             <div class="row mb-3">
                                 <div class="col-md-6">
@@ -302,7 +302,7 @@
                                     <option value="speech-01-hd">speech-01-hd</option>
                                 </select>
                             </div>
-                            <div class="col-12 form-text minimax-field">Used by the /api/minimax/voice_clone and /api/minimax/voice_design endpoints (mp3, m4a or wav; clone recordings of 10 s to 5 min). If the key is empty, the MINIMAX_API_KEY environment variable is used. The key is stored in plain text in app/config.json. Clone only voices you have permission to use.</div>
+                            <div class="col-12 form-text minimax-field">Used by the /api/minimax/voice_clone and /api/minimax/voice_design endpoints (mp3, m4a or wav; clone recordings of 10 s to 5 min). If the key is empty, the MINIMAX_API_KEY environment variable is used. The key is stored in plain text in data/config.json. Clone only voices you have permission to use.</div>
                         </div>
 
                         <h5 class="mb-3 mt-4">
@@ -1197,7 +1197,7 @@
                             <source src="" type="audio/mpeg">
                             Your browser does not support audio playback.
                         </audio>
-                        <a id="download-link" href="#" class="btn btn-outline-dark mt-3" download="audiobook.mp3">
+                        <a id="download-link" href="#" class="btn btn-outline-dark mt-3" download>
                             <i class="fas fa-download me-2"></i>Download MP3
                         </a>
                         <button class="btn btn-outline-primary mt-3 ms-2" onclick="exportAudacity()">

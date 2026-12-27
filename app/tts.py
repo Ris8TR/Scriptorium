@@ -6,6 +6,7 @@ import shutil
 import numpy as np
 import soundfile as sf
 from pydub import AudioSegment
+from paths import DATA_DIR
 
 DEFAULT_PAUSE_MS = 500  # Pause between different speakers
 SAME_SPEAKER_PAUSE_MS = 250  # Shorter pause for same speaker continuing
@@ -120,12 +121,12 @@ def compute_timeline(chunks_with_audio, pause_ms=DEFAULT_PAUSE_MS,
     return timeline
 
 
-# Write a Python traceback to logs/crash.log if the process dies on a native
+# Write a Python traceback to data/logs/crash.log if the process dies on a native
 # error (access violation, CUDA abort), which otherwise closes the server
 # window without any message.
 try:
     import faulthandler as _fh
-    _crash_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
+    _crash_dir = os.path.join(DATA_DIR, "logs")
     os.makedirs(_crash_dir, exist_ok=True)
     _crash_file = open(os.path.join(_crash_dir, "crash.log"), "a", encoding="utf-8")
     _fh.enable(file=_crash_file, all_threads=True)
@@ -136,16 +137,15 @@ except Exception:
 def _clone_reference(voice_data):
     """Return (absolute ref audio path or None, transcript or "") for a clone voice.
 
-    Relative paths are resolved against the project root. When the config has
-    no transcript, a ref.txt next to the audio file (voice actors in voice_actors/) is used.
+    Relative paths are resolved against data/. When the config has
+    no transcript, a ref.txt next to the audio file (voice actors) is used.
     """
     ref_audio = voice_data.get("ref_audio")
     ref_text = (voice_data.get("ref_text") or "").strip()
     if not ref_audio:
         return None, ref_text
     if not os.path.isabs(ref_audio):
-        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        ref_audio = os.path.join(root_dir, ref_audio)
+        ref_audio = os.path.join(DATA_DIR, ref_audio)
     if not ref_text:
         txt_path = os.path.join(os.path.dirname(ref_audio), "ref.txt")
         if os.path.isfile(txt_path):
@@ -1015,7 +1015,7 @@ class TTSEngine:
         print(f"VoiceDesign: done in {gen_time:.1f}s -> {duration:.1f}s audio")
 
         # Save to previews directory
-        previews_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "designed_voices", "previews")
+        previews_dir = os.path.join(DATA_DIR, "designed_voices", "previews")
         os.makedirs(previews_dir, exist_ok=True)
 
         filename = f"preview_{int(time.time() * 1000)}.wav"
@@ -1069,10 +1069,9 @@ class TTSEngine:
                 print(f"Error: No adapter_path in voice_data")
                 return False
 
-            # Resolve relative paths against project root
+            # Relative paths are inside data/
             if not os.path.isabs(adapter_path):
-                root_dir = os.path.dirname(os.path.dirname(__file__))
-                adapter_path = os.path.join(root_dir, adapter_path)
+                adapter_path = os.path.join(DATA_DIR, adapter_path)
 
             if not os.path.isdir(adapter_path):
                 # Auto-download built-in adapters from HF
@@ -1709,8 +1708,6 @@ class TTSEngine:
         import time
 
         results = {"completed": [], "failed": []}
-        root_dir = os.path.dirname(os.path.dirname(__file__))
-
         # Group chunks by adapter_path (resolved to absolute)
         adapter_groups = {}  # adapter_path -> (voice_data, [chunks])
         for chunk in chunks:
@@ -1723,7 +1720,7 @@ class TTSEngine:
                 continue
 
             if not os.path.isabs(adapter_path):
-                adapter_path = os.path.join(root_dir, adapter_path)
+                adapter_path = os.path.join(DATA_DIR, adapter_path)
 
             if adapter_path not in adapter_groups:
                 adapter_groups[adapter_path] = (voice_data, [])

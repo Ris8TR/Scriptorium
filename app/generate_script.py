@@ -8,12 +8,13 @@ import time
 from openai import OpenAI
 import languages
 import prompt_library
+import script_name
 import script_progress as sp
+from paths import DATA_DIR
 from speakers import normalize_entries, speaker_name
 from utils import append_log, apply_llm_thinking, atomic_json_write, config_path as settings_path, loads_llm_json, reasoning_text, msg, msg_text
 
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-PROGRESS_PATH = sp.progress_path(ROOT_DIR)
+PROGRESS_PATH = sp.progress_path(DATA_DIR)
 
 # Stop the run (keeping everything generated so far) after this many chunks in
 # a row fail because the LLM API cannot be reached.
@@ -388,7 +389,7 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
                 log.append(f"tokens: {usage_str}")
             if reasoning:
                 log.append(f"hidden reasoning: {len(reasoning)} characters")
-            append_log(os.path.join(os.path.dirname(__file__), "..", "logs", "llm_responses.log"),
+            append_log(os.path.join(DATA_DIR, "logs", "llm_responses.log"),
                        "\n".join(["", "=" * 80, *log, "─" * 80, text, "=" * 80, ""]))
 
             info["finish_reason"] = finish_reason
@@ -464,13 +465,14 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, previous_e
 
     return []
 
-def _write_script_output(all_entries):
-    """Write annotated_script.json and clear stale chunks.json."""
+def _write_script_output(all_entries, book_path):
+    """Write annotated_script.json, the script of this book, and clear stale chunks.json."""
     normalize_entries(all_entries)
-    output_path = os.path.join("..", "annotated_script.json")
+    output_path = os.path.join(DATA_DIR, "annotated_script.json")
     atomic_json_write(all_entries, output_path)
+    script_name.remember(DATA_DIR, script_name.of_book(book_path))
 
-    chunks_path = os.path.join("..", "chunks.json")
+    chunks_path = os.path.join(DATA_DIR, "chunks.json")
     if os.path.exists(chunks_path):
         os.remove(chunks_path)
         print("Removed the old chunks.json (the audio editor will start from the new script)")
@@ -481,7 +483,7 @@ def _write_script_output(all_entries):
     print(f"Script saved to: {output_path}")
 
 
-def run_single_speaker(book_content, speaker_name, instruct):
+def run_single_speaker(book_content, speaker_name, instruct, book_path):
     """Bypass the LLM and emit one entry per text segment, all attributed
     to a single speaker. Used for first-person memoirs, non-fiction, etc.,
     where character detection is unnecessary."""
@@ -497,7 +499,7 @@ def run_single_speaker(book_content, speaker_name, instruct):
         print("Error: no entries generated (is the text empty?)")
         sys.exit(1)
 
-    _write_script_output(entries)
+    _write_script_output(entries, book_path)
 
 
 def _load_config():
@@ -584,7 +586,7 @@ def main():
             book_content = fix_mojibake(f.read())
         print(f"Processing book: {args.input_file_path} ({len(book_content)} characters)")
         print(f"Single voice: the whole text is assigned to '{args.speaker_name}'")
-        run_single_speaker(book_content, args.speaker_name, args.instruct)
+        run_single_speaker(book_content, args.speaker_name, args.instruct, args.input_file_path)
         return
 
     config = _load_config()
@@ -789,7 +791,7 @@ def main():
     if not all_entries:
         print("Error: no entries generated")
         sys.exit(1)
-    _write_script_output(all_entries)
+    _write_script_output(all_entries, progress.get("source_file"))
 
 
 if __name__ == '__main__':

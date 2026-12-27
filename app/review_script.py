@@ -9,6 +9,7 @@ import prompt_library
 import time
 
 import script_progress as sp
+from paths import DATA_DIR
 from speakers import normalize_entries
 from utils import append_log, apply_llm_thinking, config_path as settings_path, reasoning_text, atomic_json_write, msg, msg_text
 from generate_script import clean_json_string, repair_json_array, salvage_json_entries, sanitize_speakers
@@ -20,9 +21,8 @@ REVIEW_MIN_COVERAGE = 0.90
 # the review may rephrase the actions it extracts from dialogue tags.
 REVIEW_MAX_REWRITTEN_CHARS = 200
 
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Batch-by-batch state of the current/last review, read by the web UI.
-REVIEW_PROGRESS_PATH = os.path.join(ROOT_DIR, "review_progress.json")
+REVIEW_PROGRESS_PATH = os.path.join(DATA_DIR, "review_progress.json")
 
 
 def _is_section_break(text):
@@ -162,7 +162,7 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches,
                            f"completion={getattr(usage, 'completion_tokens', '?')}")
             if reasoning:
                 log.append(f"hidden reasoning: {len(reasoning)} chars")
-            append_log(os.path.join(os.path.dirname(__file__), "..", "logs", "review_responses.log"),
+            append_log(os.path.join(DATA_DIR, "logs", "review_responses.log"),
                        "\n".join(["", "=" * 80, *log, "─" * 80, text, "=" * 80, ""]))
 
             print(f"  finish_reason={finish_reason}", end="")
@@ -435,7 +435,7 @@ def main():
     args = parser.parse_args()
 
     # Locate annotated_script.json
-    script_path = os.path.join(os.path.dirname(__file__), "..", "annotated_script.json")
+    script_path = os.path.join(DATA_DIR, "annotated_script.json")
     if not os.path.exists(script_path):
         print("Error: annotated_script.json not found. Generate a script first.")
         sys.exit(1)
@@ -499,7 +499,7 @@ def main():
     client = apply_llm_thinking(OpenAI(base_url=base_url, api_key=api_key), llm_thinking)
     print(f"LLM thinking: {'on' if llm_thinking else 'off'}")
 
-    book_text_lower = load_book_text(os.path.join(os.path.dirname(__file__), ".."))
+    book_text_lower = load_book_text(DATA_DIR)
     if book_text_lower is None:
         print("Book text not found: only generic speaker labels (ME, PROTAGONIST...) will be checked")
 
@@ -583,7 +583,7 @@ def main():
     atomic_json_write(all_corrected, script_path)
 
     # Delete chunks.json so editor regenerates
-    chunks_path = os.path.join(os.path.dirname(__file__), "..", "chunks.json")
+    chunks_path = os.path.join(DATA_DIR, "chunks.json")
     if os.path.exists(chunks_path):
         os.remove(chunks_path)
         print("Cleared old chunks.json")

@@ -102,7 +102,7 @@ if errorlevel 1 goto :failed
 
 echo.
 echo [3/3] Installing the requirements and qwen-tts ...
-%PIP% -r ..\requirements.txt
+%PIP% -r ..\install\requirements.txt
 if errorlevel 1 goto :failed
 
 call "%~dp0activate_env.bat"

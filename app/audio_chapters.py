@@ -12,7 +12,7 @@ opening and closing words of the chapters. Then the best sequence of chapters
 *in book order* is chosen for the whole script, which settles the lines with no
 votes and skips the chapters that were not selected.
 
-``script_chapters.json`` (project root, next to annotated_script.json) keeps the
+``script_chapters.json`` (in data/, next to annotated_script.json) keeps the
 chapters of the working script with their text and titles, so renamed titles
 survive and a saved script can carry its chapters (scripts/<name>.chapters.json).
 Each chunk of chunks.json stores the index of its chapter in "chapter".

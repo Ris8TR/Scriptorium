@@ -911,7 +911,7 @@ window.exportAudacity = async () => {
                         // Auto-download the zip
                         const a = document.createElement('a');
                         a.href = `/api/export_audacity?t=${Date.now()}`;
-                        a.download = 'audacity_export.zip';
+                        a.download = '';  // the server gives the name of the book
                         document.body.appendChild(a);
                         a.click();
                         document.body.removeChild(a);
@@ -976,7 +976,7 @@ window.exportM4B = async () => {
                         statusEl.innerHTML = '<span class="text-success"><i class="fas fa-check me-1"></i>Done!</span>';
                         const a = document.createElement('a');
                         a.href = `/api/audiobook_m4b?t=${Date.now()}`;
-                        a.download = 'audiobook.m4b';
+                        a.download = '';
                         document.body.appendChild(a);
                         a.click();
                         document.body.removeChild(a);

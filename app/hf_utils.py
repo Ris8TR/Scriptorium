@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import time
+from paths import APP_DIR
 
 logger = logging.getLogger("AlexandriaUI")
 
@@ -45,6 +46,8 @@ def fetch_builtin_manifest(builtin_dir, hf_repo=BUILTIN_LORA_HF_REPO):
     except Exception as e:
         logger.warning(f"Failed to fetch remote LoRA manifest, using local fallback: {e}")
         local_path = os.path.join(builtin_dir, "manifest.json")
+        if not os.path.exists(local_path):
+            local_path = os.path.join(APP_DIR, "builtin_lora.json")  # the copy that comes with the program
         if os.path.exists(local_path):
             with open(local_path, "r", encoding="utf-8") as f:
                 entries = json.load(f)

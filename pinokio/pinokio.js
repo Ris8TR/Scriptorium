@@ -16,7 +16,7 @@ module.exports = {
     }
 
     // Check file existence states
-    let installed = info.exists("app/env")
+    let installed = info.exists("../app/env")
 
     // Handle running states first
     if (running.install) {
@@ -87,8 +87,8 @@ module.exports = {
       href: "start.js"
     }, {
       icon: "fa-solid fa-folder-open",
-      text: "Open Voicelines",
-      href: "voicelines"
+      text: "Open Audiobooks",
+      href: "../output"
     }, {
       icon: "fa-solid fa-arrows-rotate",
       text: "Update",

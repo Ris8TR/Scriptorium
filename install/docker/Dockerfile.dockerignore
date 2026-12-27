@@ -1,0 +1,14 @@
+# Only the program goes into the image, never the user's files or a local environment
+*
+!app/
+!install/requirements.txt
+!pinokio/icon.png
+app/env/
+app/env_*/
+app/tests/
+app/uploads/
+app/config.json
+app/flash-attention/
+app/output_audio*/
+**/__pycache__/
+**/*.pyc

@@ -8,8 +8,9 @@ from fastapi import UploadFile, File, HTTPException, APIRouter
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import audio_chapters
+import paths
 from core import (
-    AUDIOBOOK_PATH, CONFIG_PATH, M4B_PATH, ROOT_DIR, _preview_lock, _refuse_while_generating_audio,
+    CONFIG_PATH, DATA_DIR, _output_name, _preview_lock, _refuse_while_generating_audio,
     _refuse_while_series_open, _single_lines_running, _start_job, logger, process_state, project_manager,
 )
 
@@ -26,9 +27,10 @@ class BatchGenerateRequest(BaseModel):
 
 @router.get("/api/audiobook")
 async def get_audiobook():
-    if not os.path.exists(AUDIOBOOK_PATH):
+    mp3_path = paths.latest_output(".mp3")
+    if not mp3_path:
         raise HTTPException(status_code=404, detail="Audiobook not found")
-    return FileResponse(AUDIOBOOK_PATH, filename="audiobook.mp3", media_type="audio/mpeg")
+    return FileResponse(mp3_path, filename=os.path.basename(mp3_path), media_type="audio/mpeg")
 
 # --- Chunk Management Endpoints ---
 
@@ -79,7 +81,7 @@ def rename_audio_chapter(index: int, request: ChapterRenameRequest):
     """Change the title of a chapter (the one shown by audiobook players)."""
     if not request.title.strip():
         raise HTTPException(status_code=400, detail="Enter a title for the chapter.")
-    if not audio_chapters.rename(ROOT_DIR, index, request.title):
+    if not audio_chapters.rename(DATA_DIR, index, request.title):
         raise HTTPException(status_code=404, detail="Chapter not found")
     return {"status": "saved"}
 
@@ -217,10 +219,10 @@ async def merge_audio_endpoint():
         t0 = time.time()
         try:
             success, msg = project_manager.merge_audio(
-                progress=_make_merge_progress(process_state["audio"]))
+                progress=_make_merge_progress(process_state["audio"]), name=_output_name())
             process_state["audio"]["logs"].append(f"Total time: {_fmt_hms(time.time() - t0)}")
             if success:
-                process_state["audio"]["logs"].append(f"Merge complete: {msg}")
+                process_state["audio"]["logs"].append(f"Merge complete: output/{msg}")
             else:
                 process_state["audio"]["logs"].append(f"Merge failed: {msg}")
         except Exception as e:
@@ -257,9 +259,9 @@ async def export_audacity_endpoint():
     def task():
         process_state["audacity_export"]["logs"] = ["Starting Audacity export..."]
         try:
-            success, msg = project_manager.export_audacity()
+            success, msg = project_manager.export_audacity(name=_output_name())
             if success:
-                process_state["audacity_export"]["logs"].append(f"Export complete: {msg}")
+                process_state["audacity_export"]["logs"].append(f"Export complete: output/{msg}")
             else:
                 process_state["audacity_export"]["logs"].append(f"Export failed: {msg}")
         except Exception as e:
@@ -270,10 +272,10 @@ async def export_audacity_endpoint():
 
 @router.get("/api/export_audacity")
 async def get_audacity_export():
-    zip_path = os.path.join(ROOT_DIR, "audacity_export.zip")
-    if not os.path.exists(zip_path):
+    zip_path = paths.latest_output(".zip")
+    if not zip_path:
         raise HTTPException(status_code=404, detail="Audacity export not found. Generate it first.")
-    return FileResponse(zip_path, filename="audacity_export.zip", media_type="application/zip")
+    return FileResponse(zip_path, filename=os.path.basename(zip_path), media_type="application/zip")
 
 class M4bExportRequest(BaseModel):
     per_chunk_chapters: bool = False
@@ -299,13 +301,13 @@ async def merge_m4b_endpoint(request: M4bExportRequest):
                 "narrator": request.narrator,
                 "year": request.year,
                 "description": request.description,
-                "cover_path": os.path.join(ROOT_DIR, "m4b_cover.jpg") if os.path.exists(os.path.join(ROOT_DIR, "m4b_cover.jpg")) else "",
+                "cover_path": os.path.join(DATA_DIR, "m4b_cover.jpg") if os.path.exists(os.path.join(DATA_DIR, "m4b_cover.jpg")) else "",
             }
             success, msg = project_manager.merge_m4b(
                 per_chunk_chapters=request.per_chunk_chapters, metadata=meta,
-                progress=_make_merge_progress(process_state["m4b_export"]))
+                progress=_make_merge_progress(process_state["m4b_export"]), name=_output_name())
             if success:
-                process_state["m4b_export"]["logs"].append(f"Export complete: {msg}")
+                process_state["m4b_export"]["logs"].append(f"Export complete: output/{msg}")
             else:
                 process_state["m4b_export"]["logs"].append(f"Export failed: {msg}")
         except Exception as e:
@@ -318,16 +320,17 @@ async def merge_m4b_endpoint(request: M4bExportRequest):
 
 @router.get("/api/audiobook_m4b")
 async def get_audiobook_m4b():
-    if not os.path.exists(M4B_PATH):
+    m4b_path = paths.latest_output(".m4b")
+    if not m4b_path:
         raise HTTPException(status_code=404, detail="M4B audiobook not found. Export it first.")
-    return FileResponse(M4B_PATH, filename="audiobook.m4b", media_type="audio/mp4")
+    return FileResponse(m4b_path, filename=os.path.basename(m4b_path), media_type="audio/mp4")
 
 @router.post("/api/m4b_cover")
 async def upload_m4b_cover(file: UploadFile = File(...)):
     """Upload a cover image for M4B export."""
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="File must be an image")
-    cover_path = os.path.join(ROOT_DIR, "m4b_cover.jpg")
+    cover_path = os.path.join(DATA_DIR, "m4b_cover.jpg")
     content = await file.read()
     with open(cover_path, "wb") as f:
         f.write(content)
@@ -336,7 +339,7 @@ async def upload_m4b_cover(file: UploadFile = File(...)):
 @router.delete("/api/m4b_cover")
 async def delete_m4b_cover():
     """Remove the uploaded cover image."""
-    cover_path = os.path.join(ROOT_DIR, "m4b_cover.jpg")
+    cover_path = os.path.join(DATA_DIR, "m4b_cover.jpg")
     if os.path.exists(cover_path):
         os.remove(cover_path)
     return {"status": "removed"}

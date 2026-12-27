@@ -5,7 +5,7 @@ module.exports = {
       method: "shell.run",
       params: {
         venv: "env",
-        path: "app",
+        path: "../app",
         message: "python app.py",
         on: [{
           // Capture the URL when the server prints it

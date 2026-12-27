@@ -10,7 +10,7 @@ possible to:
 * see exactly which chunks failed, and which passages of the source text are
   probably missing from the generated script.
 
-File layout (``script_progress.json`` in the project root)::
+File layout (``script_progress.json`` in data/)::
 
     {
       "version": 1,

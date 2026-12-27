@@ -28,11 +28,11 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: |
-            requirements.txt
+            install/requirements.txt
             app/requirements.txt
 
       - name: Syntax check of every Python source
-        run: python -m compileall -q app tests install
+        run: python -m compileall -q app install
 
       - name: Install the libraries used by the tests (without the AI ones)
         shell: bash
@@ -41,10 +41,10 @@ jobs:
           python -m pip install -r test-requirements.txt httpx
 
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m unittest discover -s app/tests -v
 
       - name: Resolve the unified requirements (dry run)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --dry-run --ignore-installed --quiet --report resolve.json -r requirements.txt
+          python -m pip install --dry-run --ignore-installed --quiet --report resolve.json -r install/requirements.txt
           python -c "import json; r = json.load(open('resolve.json', encoding='utf-8')); print(len(r['install']), 'packages resolve')"

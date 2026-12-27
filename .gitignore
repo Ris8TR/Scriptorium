@@ -10,10 +10,9 @@ app/env_old/
 .*
 !.github/
 !.gitignore
-!.dockerignore
 !.gitattributes
 ~*
-/logs/
+logs/
 /cache/
 state.json
 voice_config.json
@@ -76,9 +75,7 @@ lora_models/
 lora_datasets/
 
 # Built-in LoRA adapter files (downloaded from HF on demand)
-builtin_lora/builtin_*/
-# Keep manifest.json tracked as offline fallback
-!builtin_lora/manifest.json
+builtin_lora/
 
 # Dataset builder working directory
 dataset_builder/
@@ -86,9 +83,11 @@ dataset_builder/
 # Preparer output (generated dataset ZIPs)
 preparer_output/
 
-# Docker persistent data
-data/
+# The user's files and the finished audiobooks
+/data/
+/output/
 
+# The entries below with the same names are the places used before data/ existed
 
 # Incremental script generation state
 script_progress.json

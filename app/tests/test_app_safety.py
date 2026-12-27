@@ -23,7 +23,7 @@ import wave
 import zipfile
 from unittest import mock
 
-APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
+APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
 
 from utils import config_path, safe_child  # noqa: E402
@@ -63,7 +63,7 @@ class ConfigPathTest(unittest.TestCase):
             os.environ["ALEXANDRIA_CONFIG_PATH"] = "/data/config.json"
             self.assertEqual(config_path(), "/data/config.json")
             del os.environ["ALEXANDRIA_CONFIG_PATH"]
-            self.assertEqual(config_path(), os.path.join(APP, "config.json"))
+            self.assertEqual(config_path(), os.path.join(os.path.dirname(APP), "data", "config.json"))
         finally:
             os.environ.pop("ALEXANDRIA_CONFIG_PATH", None)
             if old is not None:
@@ -262,7 +262,7 @@ class AppTest(unittest.TestCase):
         for name in os.listdir(APP):
             if name.endswith(".py"):
                 shutil.copy2(os.path.join(APP, name), app_dir)
-        shutil.copytree(os.path.join(os.path.dirname(APP), "prompts"), os.path.join(cls.root, "prompts"))
+        shutil.copytree(os.path.join(APP, "prompts"), os.path.join(app_dir, "prompts"))
         # The other tests import some of these modules from the real app folder
         names = {n[:-3] for n in os.listdir(app_dir) if n.endswith(".py")}
         cls.saved = {n: sys.modules.pop(n) for n in names if n in sys.modules}
@@ -272,9 +272,10 @@ class AppTest(unittest.TestCase):
         cls.app = importlib.import_module("app")
         cls.core, cls.script, cls.training, cls.dataset = (
             sys.modules[n] for n in ("core", "routes_script", "routes_training", "routes_dataset"))
-        assert cls.core.ROOT_DIR == cls.root and cls.core.CONFIG_PATH.startswith(cls.root)
+        assert cls.core.DATA_DIR == os.path.join(cls.root, "data") and cls.core.CONFIG_PATH.startswith(cls.root)
         cls.http = TestClient(cls.app.app, base_url="http://127.0.0.1:4200")
         cls.pm = cls.core.project_manager
+        cls.output = os.path.join(cls.root, "output")
 
     @classmethod
     def tearDownClass(cls):
@@ -297,7 +298,8 @@ class AppTest(unittest.TestCase):
         self.addCleanup(out.__exit__, None, None, None)
 
     def path(self, *parts):
-        return os.path.join(self.root, *parts)
+        """A file of the user: they are all in data/."""
+        return os.path.join(self.root, "data", *parts)
 
     def wait(self, *tasks):
         end = time.time() + 20
@@ -317,7 +319,7 @@ class AppTest(unittest.TestCase):
 
     def test_page_files_are_checked_again_at_every_load(self):
         """After an update the browser must not mix the new page with old scripts."""
-        with open(self.path("app", "static", "x.js"), "w") as f:
+        with open(os.path.join(self.root, "app", "static", "x.js"), "w") as f:
             f.write("1")
         r = self.http.get("/static/x.js")
         self.assertEqual((r.status_code, r.headers.get("cache-control")), (200, "no-cache"))
@@ -433,7 +435,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(upload([[(70, 760, 11, f"Capitolo {i}")] + prose(720, 12, i) for i in (1, 2)]).status_code, 200)
         self.assertEqual([c["title"] for c in self.http.get("/api/chapters").json()["chapters"]],
                          ["Capitolo 1", "Capitolo 2"])
-        with open(self.path("app", "uploads", "Libro.txt"), encoding="utf-8") as f:
+        with open(self.path("uploads", "Libro.txt"), encoding="utf-8") as f:
             self.assertTrue(f.read().startswith("Capitolo 1\n\n"))
         self.assertEqual(upload([prose(760, 12, 1)]).status_code, 200)
         self.assertEqual(self.http.get("/api/chapters").json()["chapters"], [])
@@ -447,7 +449,7 @@ class AppTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path("pwned.py")))
         r = self.http.post("/api/upload", files={"file": ("Il libro.txt", b"text")})
         self.assertEqual(r.status_code, 200)
-        self.assertTrue(os.path.exists(self.path("app", "uploads", "Il libro.txt")))
+        self.assertTrue(os.path.exists(self.path("uploads", "Il libro.txt")))
 
     def test_deletes_stay_in_their_folder(self):
         os.makedirs(self.path("victim"), exist_ok=True)
@@ -547,7 +549,7 @@ class AppTest(unittest.TestCase):
         with open(self.pm.chunks_path, "w") as f:
             f.write("{bad")
         self.pm.load_chunks()
-        kept = [n for n in os.listdir(self.root) if n.startswith("chunks.json.corrupt-")]
+        kept = [n for n in os.listdir(self.path()) if n.startswith("chunks.json.corrupt-")]
         self.assertEqual(len(kept), 1)
         with open(self.path(kept[0])) as f:
             self.assertEqual(f.read(), "{bad")
@@ -590,9 +592,9 @@ class AppTest(unittest.TestCase):
     def test_interrupted_save_keeps_the_script(self):
         generate_script = importlib.import_module("generate_script")
         self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(self.path("app"))  # the script is always started from there
+        os.chdir(os.path.join(self.root, "app"))  # the script is always started from there
         self.assert_survives_interrupted_save(
-            self.core.SCRIPT_PATH, lambda: generate_script._write_script_output([{"text": "a"}]))
+            self.core.SCRIPT_PATH, lambda: generate_script._write_script_output([{"text": "a"}], "b.txt"))
 
     def test_review_saves_the_script_atomically(self):
         with open(os.path.join(APP, "review_script.py"), encoding="utf-8") as f:
@@ -608,37 +610,49 @@ class AppTest(unittest.TestCase):
             return code, "error"
         return mock.patch.object(self.pm, "_run_ffmpeg_with_progress", run)
 
+    def exports(self):
+        """(file in output/, function that makes it) of both audiobooks of the book "la19"."""
+        day = time.strftime("%Y-%m-%d")
+        os.makedirs(self.output, exist_ok=True)
+        return ((f"la19_{day}.mp3", lambda: self.pm.merge_audio(name="la19")),
+                (f"la19_{day}.m4b", lambda: self.pm.merge_m4b(name="la19")))
+
     def read(self, name):
-        with open(self.path(name), "rb") as f:
+        with open(os.path.join(self.output, name), "rb") as f:
             return f.read()
+
+    def write_output(self, name, content):
+        path = os.path.join(self.output, name)
+        with open(path, "wb") as f:
+            f.write(content)
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        return path
 
     def test_failed_merge_keeps_the_previous_audiobook(self):
         self.pm.generate_chunks_batch([0, 1])
-        for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
+        for name, merge in self.exports():
             with self.subTest(name=name), self.encoder(code=1):
-                with open(self.path(name), "wb") as f:
-                    f.write(b"old")
-                before = sorted(os.listdir(self.root))
+                self.write_output(name, b"old")
+                before = [sorted(os.listdir(d)) for d in (self.output, self.path())]
                 self.assertFalse(merge()[0])
                 self.assertEqual(self.read(name), b"old")
-                self.assertEqual(sorted(os.listdir(self.root)), before)
+                self.assertEqual([sorted(os.listdir(d)) for d in (self.output, self.path())], before)
 
     def test_merge_replaces_an_audiobook_being_played(self):
         self.pm.generate_chunks_batch([0, 1])
-        for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
-            with open(self.path(name), "wb") as f:
-                f.write(b"old")
-            with self.subTest(name=name), self.encoder(code=0), open(self.path(name), "rb"):
+        for name, merge in self.exports():
+            path = self.write_output(name, b"old")
+            with self.subTest(name=name), self.encoder(code=0), open(path, "rb"):
                 self.assertEqual(merge(), (True, name))
                 self.assertEqual(self.read(name), b"new")
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
     def test_merge_with_the_real_encoder(self):
         self.pm.generate_chunks_batch([0, 1])
-        for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
+        for name, merge in self.exports():
             with self.subTest(name=name):
                 self.assertEqual(merge(), (True, name))
-                self.assertGreater(len(pydub.AudioSegment.from_file(self.path(name))), 3000)
+                self.assertGreater(len(pydub.AudioSegment.from_file(os.path.join(self.output, name))), 3000)
 
     @unittest.skipUnless(shutil.which("ffprobe"), "ffmpeg not installed")
     def test_both_audiobooks_have_the_chapters_of_the_book(self):
@@ -650,14 +664,58 @@ class AppTest(unittest.TestCase):
         titles = [{"index": 0, "title": "Casa; #1 = \u00e8"}, {"index": 1, "title": "Il fiume"}]
         with mock.patch("audio_chapters.titles", return_value={c["index"]: c["title"] for c in titles}), \
                 mock.patch.object(self.pm, "ensure_chapters"):
-            for name, merge in (("cloned_audiobook.mp3", self.pm.merge_audio), ("audiobook.m4b", self.pm.merge_m4b)):
+            for name, merge in self.exports():
                 with self.subTest(name=name):
                     self.assertEqual(merge(), (True, name))
                     found = json.loads(subprocess.run(
-                        ["ffprobe", "-v", "error", "-show_chapters", "-of", "json", self.path(name)],
+                        ["ffprobe", "-v", "error", "-show_chapters", "-of", "json", os.path.join(self.output, name)],
                         capture_output=True, check=True).stdout)["chapters"]
                     self.assertEqual([c["tags"]["title"] for c in found], [c["title"] for c in titles])
                     self.assertAlmostEqual(float(found[1]["start_time"]), 3.0, delta=0.1)
+
+    def test_audiobook_takes_the_name_of_the_open_script(self):
+        self.make_lines(["ANNA"], 1)
+        script = [{"speaker": "ANNA", "text": "Ciao.", "instruct": "Calm."}]
+        with open(self.core.SCRIPT_PATH, "w", encoding="utf-8") as f:
+            json.dump(script, f)
+        self.addCleanup(lambda: os.path.exists(self.path("state.json")) and os.remove(self.path("state.json")))
+        name = self.http.post("/api/scripts/save", json={"name": "La Luna 19"}).json()["name"]
+        self.addCleanup(self.http.delete, f"/api/scripts/{name}")
+        day = time.strftime("%Y-%m-%d")
+        self.assertEqual(name, "la_luna_19")
+        # Another book is uploaded: the open script is still the same one
+        self.http.post("/api/upload", files={"file": ("Altro.txt", b"Testo", "text/plain")})
+        with self.encoder(code=0):
+            for start, status, get, extension in (
+                    ("/api/merge", "audio", "/api/audiobook", "mp3"),
+                    ("/api/merge_m4b", "m4b_export", "/api/audiobook_m4b", "m4b"),
+                    ("/api/export_audacity", "audacity_export", "/api/export_audacity", "zip")):
+                with self.subTest(extension=extension):
+                    self.assertEqual(self.http.post(start, json={}).status_code, 200)
+                    for _ in range(100):
+                        state = self.http.get(f"/api/status/{status}").json()
+                        if not state["running"]:
+                            break
+                        time.sleep(0.05)
+                    file = f"{name}_{day}.{extension}"
+                    self.assertTrue(any(f"complete: output/{file}" in line for line in state["logs"]), state["logs"])
+                    self.addCleanup(os.remove, os.path.join(self.output, file))
+                    self.assertIn(file, self.http.get(get).headers["content-disposition"])
+
+    def test_name_of_a_generated_script(self):
+        script_name = sys.modules["script_name"]
+        generate_script = importlib.import_module("generate_script")
+        self.addCleanup(lambda: os.path.exists(self.path("state.json")) and os.remove(self.path("state.json")))
+        generate_script._write_script_output([{"speaker": "A", "text": "a"}], self.path("uploads", "It (King.selection.txt"))
+        self.assertEqual(script_name.current(self.path()), "It (King")
+
+    def test_name_of_a_script_opened_with_an_older_version(self):
+        script = [{"speaker": "ANNA", "text": "Unica.", "instruct": ""}]
+        for path in (self.core.SCRIPT_PATH, self.path("scripts", "vecchio.json")):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(script, f)
+        self.addCleanup(os.remove, self.path("scripts", "vecchio.json"))
+        self.assertEqual(self.core._output_name(), "vecchio")
 
     # ── Audacity export ──────────────────────────────────────────────────
 
@@ -690,8 +748,10 @@ class AppTest(unittest.TestCase):
 
     def test_audacity_tracks_are_aligned(self):
         self.make_lines(["ANNA", "BOB", "ANNA"], 1)
-        ok, path = self.pm.export_audacity()
+        ok, name = self.pm.export_audacity()
         self.assertTrue(ok)
+        path = os.path.join(self.output, name)
+        self.addCleanup(os.remove, path)
         # 1 s per line and 0.5 s of pause: ANNA at 0 and 3 s, BOB at 1.5 s
         expected = {"anna": [(0, 1), (3, 4)], "bob": [(1.5, 2.5)]}
         with zipfile.ZipFile(path) as zf:
@@ -719,14 +779,14 @@ class AppTest(unittest.TestCase):
 
     def test_failed_audacity_export_keeps_the_previous_one(self):
         self.make_lines(["ANNA"], 1)
-        with open(self.path("audacity_export.zip"), "wb") as f:
-            f.write(b"old")
-        before = sorted(os.listdir(self.root))
+        name = f"la19_{time.strftime('%Y-%m-%d')}.zip"
+        self.write_output(name, b"old")
+        before = sorted(os.listdir(self.output))
         with mock.patch.object(zipfile.ZipFile, "writestr", side_effect=OSError(28, "No space left on device")):
             with self.assertRaises(OSError):
-                self.pm.export_audacity()
-        self.assertEqual(self.read("audacity_export.zip"), b"old")
-        self.assertEqual(sorted(os.listdir(self.root)), before)
+                self.pm.export_audacity(name="la19")
+        self.assertEqual(self.read(name), b"old")
+        self.assertEqual(sorted(os.listdir(self.output)), before)
 
     # ── Logs ─────────────────────────────────────────────────────────────
 

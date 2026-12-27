@@ -1,14 +1,14 @@
 """Default LLM prompts for every book language.
 
-Layout (project root)::
+Layout::
 
-    prompts/
+    app/prompts/
       en/default_prompts.txt    script generation: system ---SEPARATOR--- user
       en/review_prompts.txt     script review:     system ---SEPARATOR--- user
       en/persona_prompts.txt    personas:          system ---SEPARATOR--- user ---SEPARATOR--- advanced
       it/...                    same files, written for Italian books
       fr/default_prompts.txt    a language may provide only some files:
-                                the others are taken from prompts/en/
+                                the others are taken from app/prompts/en/
 
 In the English files ``<<LANGUAGE>>`` stands for the name of the book
 language ("French", "German"...), so they also serve languages that have no
@@ -23,8 +23,9 @@ import os
 import re
 
 import languages
+from paths import APP_DIR
 
-PROMPTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "prompts")
+PROMPTS_DIR = os.path.join(APP_DIR, "prompts")
 SEPARATOR = "---SEPARATOR---"
 LANGUAGE_TOKEN = "<<LANGUAGE>>"
 

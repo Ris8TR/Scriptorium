@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from epub_book import (chapter_index, extract_epub_chapters, extract_epub_text,  # noqa: E402
                        select_text)

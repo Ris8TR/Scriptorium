@@ -1,0 +1,34 @@
+# From the project folder: docker compose -f install/docker/docker-compose.yml up --build
+name: scriptorium
+
+services:
+  alexandria:
+    build:
+      context: ../..
+      dockerfile: install/docker/Dockerfile
+    ports:
+      # Only this computer can open the web UI: Scriptorium has no login.
+      # To reach it from your LAN use "4200:4200" (trusted networks only).
+      - "127.0.0.1:4200:4200"
+    # An LLM server running on this computer (LM Studio, Ollama, llama.cpp) is reached
+    # from the container as http://host.docker.internal:<port>/v1 (Setup > Base URL).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Persist HuggingFace model cache (~3.5 GB per model, downloaded on first use)
+      - hf_cache:/root/.cache/huggingface
+      # Books, scripts, voices, lines and settings. Voice actors: put the
+      # recordings in data/voice_actors/<actor>/<voice>/ref.wav
+      - ../../data:/alexandria/data
+      # Finished audiobooks
+      - ../../output:/alexandria/output
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  hf_cache:

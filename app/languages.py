@@ -4,14 +4,14 @@ The language of the book is the TTS language chosen in Setup
 (``config["tts"]["language"]``, e.g. "Italian"). It decides:
 
 * which prompt set is used for script generation, review and personas
-  (``prompts/<code>/``, see prompt_library.py);
+  (``app/prompts/<code>/``, see prompt_library.py);
 * the short labels the scripts add around the book text in the user prompt
   (they must be in the same language as the prompt they are inserted into);
 * the word lists used by heuristics (first-person pronouns, titles,
   chapter headings, voice-actor folder names).
 
-To add a language: add an entry to LANGUAGES, then a folder prompts/<code>/
-with at least default_prompts.txt (missing files fall back to prompts/en/).
+To add a language: add an entry to LANGUAGES, then a folder app/prompts/<code>/
+with at least default_prompts.txt (missing files fall back to app/prompts/en/).
 """
 
 DEFAULT_CODE = "en"

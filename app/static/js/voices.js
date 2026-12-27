@@ -161,7 +161,7 @@ function createVoiceCard(voice, index) {
     `;
 }
 
-// --- Voice actors (folder voice_actors/<actor>/<voice>/ref.wav) ---
+// --- Voice actors (folder data/voice_actors/<actor>/<voice>/ref.wav) ---
 const ACTOR_CATEGORY_LABELS = {
     narrator: 'Narrator', female: 'Woman', male: 'Man',
     girl: 'Girl', boy: 'Boy', other: 'Other'
@@ -195,7 +195,7 @@ function actorVoiceOptionsHtml(actorName, selectedVoice) {
 function actorOptionsHtml(config) {
     const actors = voiceActors();
     if (!actors.length) {
-        return '<div class="alert alert-warning small mb-0">No voice actors found. Create the folder <code>voice_actors/&lt;actor&gt;/&lt;voice&gt;/</code> containing <code>ref.wav</code>.</div>';
+        return '<div class="alert alert-warning small mb-0">No voice actors found. Create the folder <code>data/voice_actors/&lt;actor&gt;/&lt;voice&gt;/</code> containing <code>ref.wav</code>.</div>';
     }
     const actorName = config.actor || (actors.length === 1 ? actors[0].name : '');
     const v = findActorVoice(actorName, config.actor_voice);
@@ -320,7 +320,7 @@ function renderVoiceActorsPanel() {
     const actors = voiceActors();
     const open = panel.querySelector('details')?.open ?? true;
     if (!actors.length) {
-        panel.innerHTML = '<div class="alert alert-secondary small mb-0"><i class="fas fa-microphone-lines me-1"></i>No voice actors: add the voices in <code>voice_actors/&lt;actor&gt;/&lt;voice&gt;/ref.wav</code>.</div>';
+        panel.innerHTML = '<div class="alert alert-secondary small mb-0"><i class="fas fa-microphone-lines me-1"></i>No voice actors: add the voices in <code>data/voice_actors/&lt;actor&gt;/&lt;voice&gt;/ref.wav</code>.</div>';
         return;
     }
     panel.innerHTML = `
@@ -359,7 +359,7 @@ function renderAutoCastActorSelect() {
     const prev = sel.value;
     sel.innerHTML = actors.length
         ? actors.map(a => `<option value="${escapeHtml(a.name)}">${escapeHtml(a.name)}</option>`).join('')
-        : '<option value="">No voice actors in voice_actors/</option>';
+        : '<option value="">No voice actors in data/voice_actors/</option>';
     if (prev && actors.some(a => a.name === prev)) sel.value = prev;
     document.getElementById('btn-auto-cast').disabled = !actors.length;
 }

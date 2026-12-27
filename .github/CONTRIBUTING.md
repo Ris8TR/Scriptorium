@@ -38,14 +38,17 @@ Keep app code in `app/`. New modules should go there, not at the repo root.
 
 ```
 app/           # Application code (FastAPI, TTS, frontend)
-builtin_lora/  # Pre-trained LoRA presets
+app/tests/     # Unit tests
+install/       # Windows installers, requirements, Docker
+pinokio/       # Pinokio launcher scripts
+data/, output/ # Files of the user and finished audiobooks: never committed
 ```
 
-Launcher scripts (`install.js`, `start.js`, etc.) stay at the root.
+Only `start_windows.bat` stays at the root.
 
 ## Testing
 
-Before submitting a PR, run the API test suite to make sure nothing is broken:
+Before submitting a PR, run the unit tests (`python -m unittest discover -s app/tests`) and the API test suite to make sure nothing is broken:
 
 ```bash
 cd app
